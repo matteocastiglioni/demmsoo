@@ -5,7 +5,7 @@ set -Eeuo pipefail
 SELF_NAME="${0##*/}"
 
 error() {
-    printf 'locenv: %s\n' "$*" >&2
+    printf 'demmsoo: %s\n' "$*" >&2
     exit 1
 }
 
@@ -15,7 +15,7 @@ if [[ $SELF_PATH == "$0" ]]; then
 fi
 
 registry_path=''
-for registry_candidate in "$SELF_PATH/.locenv-tools.sh" "$SELF_PATH/tools/all-tools.sh"; do
+for registry_candidate in "$SELF_PATH/.demmsoo-tools.sh" "$SELF_PATH/tools/all-tools.sh"; do
     if [[ -f $registry_candidate ]]; then
         registry_path="$registry_candidate"
         break
@@ -32,79 +32,79 @@ source "$registry_path"
 #
 # Precedence (lower to higher):
 #   registry definition
-#     -> global config overrides (~/.config/locenv/config.sh, user-owned,
+#     -> global config overrides (~/.config/demmsoo/config.sh, user-owned,
 #        always trusted)
-#     -> project manifest (.locenv.ini, declarative data, no trust needed)
-#     -> project config (.locenv.sh, executable code, trusted only after
-#        "locenv allow")
-#     -> lockfile pins (.locenv.lock, generated data, no trust needed)
+#     -> project manifest (.demmsoo.ini, declarative data, no trust needed)
+#     -> project config (.demmsoo.sh, executable code, trusted only after
+#        "demmsoo allow")
+#     -> lockfile pins (.demmsoo.lock, generated data, no trust needed)
 #
-# .locenv.sh is sourced only when the digest of its content is approved for
+# .demmsoo.sh is sourced only when the digest of its content is approved for
 # its directory (direnv-style approval). Any edit changes the digest and
-# requires a new "locenv allow". The manifest and the lockfile are parsed as
+# requires a new "demmsoo allow". The manifest and the lockfile are parsed as
 # data (never executed), so they are safe to commit and use in CI.
 # ---------------------------------------------------------------------------
 
-LOCENV_GLOBAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/locenv/config.sh"
-LOCENV_CUSTOM_TOOLS="${XDG_CONFIG_HOME:-$HOME/.config}/locenv/custom-tools.ini"
-LOCENV_TRUST_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/trusted"
-LOCENV_EXTRA_TOOLS=()
+DEMMSOO_GLOBAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/demmsoo/config.sh"
+DEMMSOO_CUSTOM_TOOLS="${XDG_CONFIG_HOME:-$HOME/.config}/demmsoo/custom-tools.ini"
+DEMMSOO_TRUST_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/demmsoo/trusted"
+DEMMSOO_EXTRA_TOOLS=()
 PIN_SECTIONS=()
 PIN_INDEX=()
-LOCENV_CUSTOM_DEFINED=()
+DEMMSOO_CUSTOM_DEFINED=()
 PROJECT_CONFIG=''
 PROJECT_MANIFEST=''
 PROJECT_LOCKFILE=''
 PROJECT_TRUSTED=false
 INI_SECTIONS=()
 
-locenv_digest() {
+demmsoo_digest() {
     sha256sum "$1" | cut -d' ' -f1
 }
 
-locenv_trust_store_file() {
+demmsoo_trust_store_file() {
     local dir="$1"
-    printf '%s/%s' "$LOCENV_TRUST_DIR" "$(printf '%s' "$dir" | sha256sum | cut -d' ' -f1)"
+    printf '%s/%s' "$DEMMSOO_TRUST_DIR" "$(printf '%s' "$dir" | sha256sum | cut -d' ' -f1)"
 }
 
-locenv_dir_is_trusted() {
+demmsoo_dir_is_trusted() {
     local dir="$1" digest="$2" store
-    store="$(locenv_trust_store_file "$dir")"
+    store="$(demmsoo_trust_store_file "$dir")"
     [[ -f $store ]] || return 1
     grep -Fqx "$digest" "$store"
 }
 
-locenv_trust_record() {
+demmsoo_trust_record() {
     local dir="$1" file="$2" digest store
-    digest="$(locenv_digest "$file")" || return 0
-    store="$(locenv_trust_store_file "$dir")"
-    mkdir -p "$LOCENV_TRUST_DIR"
+    digest="$(demmsoo_digest "$file")" || return 0
+    store="$(demmsoo_trust_store_file "$dir")"
+    mkdir -p "$DEMMSOO_TRUST_DIR"
     if [[ -f $store ]] && grep -Fqx "$digest" "$store"; then
         return 0
     fi
     printf '%s\n' "$digest" >>"$store"
 }
 
-locenv_register_tool() {
+demmsoo_register_tool() {
     local name="$1"
-    [[ -n $name ]] || error 'locenv_register_tool requires a tool name.'
-    LOCENV_EXTRA_TOOLS+=("$name")
+    [[ -n $name ]] || error 'demmsoo_register_tool requires a tool name.'
+    DEMMSOO_EXTRA_TOOLS+=("$name")
 }
 
-locenv_all_tools() {
-    # The registry scan picks up every declared locenv_tool_* function,
+demmsoo_all_tools() {
+    # The registry scan picks up every declared demmsoo_tool_* function,
     # including custom tools and project tools, so duplicates against
-    # LOCENV_EXTRA_TOOLS are dropped here.
+    # DEMMSOO_EXTRA_TOOLS are dropped here.
     local name
     local -A seen=()
-    for name in $(locenv_registry_tools); do
+    for name in $(demmsoo_registry_tools); do
         if [[ -n ${seen[$name]+x} ]]; then
             continue
         fi
         seen[$name]=1
         printf '%s\n' "$name"
     done
-    for name in "${LOCENV_EXTRA_TOOLS[@]}"; do
+    for name in "${DEMMSOO_EXTRA_TOOLS[@]}"; do
         if [[ -n ${seen[$name]+x} ]]; then
             continue
         fi
@@ -113,10 +113,10 @@ locenv_all_tools() {
     done
 }
 
-locenv_find_project_config() {
+demmsoo_find_project_config() {
     local dir="$PWD" candidate
     while true; do
-        candidate="$dir/.locenv.sh"
+        candidate="$dir/.demmsoo.sh"
         if [[ -f $candidate ]]; then
             PROJECT_CONFIG="$candidate"
             return 0
@@ -128,10 +128,10 @@ locenv_find_project_config() {
     done
 }
 
-locenv_find_project_manifest() {
+demmsoo_find_project_manifest() {
     local dir="$PWD" candidate
     while true; do
-        candidate="$dir/.locenv.ini"
+        candidate="$dir/.demmsoo.ini"
         if [[ -f $candidate ]]; then
             PROJECT_MANIFEST="$candidate"
             return 0
@@ -143,10 +143,10 @@ locenv_find_project_manifest() {
     done
 }
 
-locenv_find_project_lockfile() {
+demmsoo_find_project_lockfile() {
     local dir="$PWD" candidate
     while true; do
-        candidate="$dir/.locenv.lock"
+        candidate="$dir/.demmsoo.lock"
         if [[ -f $candidate ]]; then
             PROJECT_LOCKFILE="$candidate"
             return 0
@@ -158,7 +158,7 @@ locenv_find_project_lockfile() {
     done
 }
 
-# Parse an INI-like locenv file (manifest or lockfile) into parallel arrays.
+# Parse an INI-like demmsoo file (manifest or lockfile) into parallel arrays.
 #
 # Format (data only, never executed):
 #   [section]           section name: a tool command (e.g. [php]) or the
@@ -173,7 +173,7 @@ locenv_find_project_lockfile() {
 #   INI_SECTIONS        array of section names, in order of first appearance
 #   INI_KEYS_<n>        array of keys for the n-th section (1-based)
 #   INI_VALUES_<n>      array of values for the n-th section (same indexes)
-locenv_parse_ini() {
+demmsoo_parse_ini() {
     local file="$1" line section='' index=0 key value trimmed
     local -a sections=()
 
@@ -243,8 +243,8 @@ locenv_parse_ini() {
 
 # Apply one parsed INI section to the current tool state. Only declarative
 # fields are accepted; hooks and run instructions are not available in data
-# files (they are code, and belong to .locenv.sh).
-locenv_apply_ini_section() {
+# files (they are code, and belong to .demmsoo.sh).
+demmsoo_apply_ini_section() {
     # An optional third argument selects the array prefix. Values loaded
     # from the custom-tools file are copied into PIN_KEYS_n / PIN_VALUES_n
     # because the INI_* arrays are reused by every later parse.
@@ -261,7 +261,7 @@ locenv_apply_ini_section() {
         value="${values[index]}"
         case "$key" in
         image)
-            # Same validation as locenv run --image: the value goes to docker
+            # Same validation as demmsoo run --image: the value goes to docker
             # verbatim, so it must not be able to inject docker flags.
             [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "invalid image '$value' in [$section]."
             TOOL_IMAGE="$value"
@@ -293,7 +293,7 @@ locenv_apply_ini_section() {
 }
 
 # Apply the [project] section of the manifest: extra tool registrations.
-locenv_apply_manifest_project() {
+demmsoo_apply_manifest_project() {
     local index key value
     # shellcheck disable=SC2178
     local -n keys="INI_KEYS_$1"
@@ -304,26 +304,26 @@ locenv_apply_manifest_project() {
         key="${keys[index]}"
         value="${values[index]}"
         case "$key" in
-        tools) locenv_register_tool "$value" ;;
+        tools) demmsoo_register_tool "$value" ;;
         *) error "unknown key '$key' in [project] (supported: tools)." ;;
         esac
     done
 }
 
-# Custom tools: definitions written by "locenv add NAME:IMAGE" into
-# ~/.config/locenv/custom-tools.ini. The file is INI data in the same format
+# Custom tools: definitions written by "demmsoo add NAME:IMAGE" into
+# ~/.config/demmsoo/custom-tools.ini. The file is INI data in the same format
 # as the lockfile, parsed and never executed. Each section defines a
-# locenv_tool_<name> function whose body replays the stored fields; the
+# demmsoo_tool_<name> function whose body replays the stored fields; the
 # name of the function comes from the section, not from user free text, and
-# the values are validated the same way .locenv.ini values are.
+# the values are validated the same way .demmsoo.ini values are.
 load_custom_tools() {
-    [[ -f $LOCENV_CUSTOM_TOOLS ]] || return 0
-    locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+    [[ -f $DEMMSOO_CUSTOM_TOOLS ]] || return 0
+    demmsoo_parse_ini "$DEMMSOO_CUSTOM_TOOLS"
     local index section pin
     for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
         section="${INI_SECTIONS[index]}"
         [[ $section =~ ^[a-z][a-z0-9_-]*$ ]] || continue
-        LOCENV_CUSTOM_DEFINED+=("$section")
+        DEMMSOO_CUSTOM_DEFINED+=("$section")
         # The section data must outlive this parse: the INI_* arrays are
         # reused by every later parse, so the values are copied into the
         # private PIN_* arrays.
@@ -334,14 +334,14 @@ load_custom_tools() {
         eval "PIN_KEYS_$pin=(\"\${INI_KEYS_$pin[@]}\")"
         # shellcheck disable=SC1087
         eval "PIN_VALUES_$pin=(\"\${INI_VALUES_$pin[@]}\")"
-        eval "locenv_tool_${section}() { locenv_replay_custom '$section' \"\$@\"; }"
+        eval "demmsoo_tool_${section}() { demmsoo_replay_custom '$section' \"\$@\"; }"
     done
     INI_SECTIONS=()
 }
 
 # Replay one custom definition: called as the body of the generated
-# locenv_tool_<name> function.
-locenv_replay_custom() {
+# demmsoo_tool_<name> function.
+demmsoo_replay_custom() {
     local tool="$1"
     local position
     # The generated function carries the identity fields, then the stored
@@ -365,28 +365,28 @@ locenv_replay_custom() {
     TOOL_RUN=()
     for position in "${!PIN_INDEX[@]}"; do
         if [[ ${PIN_SECTIONS[position]} == "$tool" ]]; then
-            locenv_apply_ini_section "$tool" "${PIN_INDEX[position]}" 'PIN'
+            demmsoo_apply_ini_section "$tool" "${PIN_INDEX[position]}" 'PIN'
             return 0
         fi
     done
 }
 
 # Snapshot the current TOOL_* state of one command into the custom-tools
-# file. Called by "locenv add" with the definition in scope. With
+# file. Called by "demmsoo add" with the definition in scope. With
 # "override-only" (second argument) only the fields that differ from the
 # defaults are stored, for a brand-new custom tool; otherwise the full
 # state is stored, for a pin of an existing tool.
 custom_tool_snapshot() {
     local tool="$1" override_only="${2:-}"
     local index found='' entry key_index
-    mkdir -p "$(dirname "$LOCENV_CUSTOM_TOOLS")"
+    mkdir -p "$(dirname "$DEMMSOO_CUSTOM_TOOLS")"
 
     # The previous content is read and rendered BEFORE the new file is
     # written: a redirection on the same file would truncate it before the
     # parser could read it.
     local -a preserved=()
-    if [[ -f $LOCENV_CUSTOM_TOOLS ]]; then
-        locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+    if [[ -f $DEMMSOO_CUSTOM_TOOLS ]]; then
+        demmsoo_parse_ini "$DEMMSOO_CUSTOM_TOOLS"
         for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
             if [[ ${INI_SECTIONS[index]} == "$tool" ]]; then
                 found=1
@@ -456,20 +456,20 @@ custom_tool_snapshot() {
         for entry in "${lines[@]}"; do
             printf '%s\n' "$entry"
         done
-    } >"$LOCENV_CUSTOM_TOOLS"
-    [[ -n $found ]] || LOCENV_CUSTOM_DEFINED+=("$tool")
+    } >"$DEMMSOO_CUSTOM_TOOLS"
+    [[ -n $found ]] || DEMMSOO_CUSTOM_DEFINED+=("$tool")
 }
 
 # Delete the definition of one custom tool from the custom-tools file,
-# keeping every other section untouched. Called by "locenv remove" so a
+# keeping every other section untouched. Called by "demmsoo remove" so a
 # removed tool stops being registered (and listed) as well.
 custom_tool_forget() {
     local tool="$1"
     local index key_index entry
     local -a preserved=()
 
-    [[ -f $LOCENV_CUSTOM_TOOLS ]] || return 0
-    locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+    [[ -f $DEMMSOO_CUSTOM_TOOLS ]] || return 0
+    demmsoo_parse_ini "$DEMMSOO_CUSTOM_TOOLS"
     for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
         if [[ ${INI_SECTIONS[index]} == "$tool" ]]; then
             continue
@@ -487,48 +487,48 @@ custom_tool_forget() {
     INI_SECTIONS=()
 
     if [[ ${#preserved[@]} -eq 0 ]]; then
-        rm -f "$LOCENV_CUSTOM_TOOLS"
+        rm -f "$DEMMSOO_CUSTOM_TOOLS"
         return 0
     fi
     {
         for entry in "${preserved[@]}"; do
             printf '%s\n' "$entry"
         done
-    } >"$LOCENV_CUSTOM_TOOLS"
+    } >"$DEMMSOO_CUSTOM_TOOLS"
 }
 
-load_locenv_config() {
+load_demmsoo_config() {
     local config_dir section index
 
-    if [[ -f $LOCENV_GLOBAL_CONFIG ]]; then
+    if [[ -f $DEMMSOO_GLOBAL_CONFIG ]]; then
         # shellcheck disable=SC1090
-        source "$LOCENV_GLOBAL_CONFIG"
+        source "$DEMMSOO_GLOBAL_CONFIG"
     fi
 
-    # Custom tools (data file written by "locenv add NAME:IMAGE"): loaded
+    # Custom tools (data file written by "demmsoo add NAME:IMAGE"): loaded
     # before the project files, so project-level definitions and overrides
     # win over the user-level custom definitions.
     load_custom_tools
 
-    # Manifest (.locenv.ini): declarative data, parsed not executed, no trust
-    # needed. Applied before .locenv.sh so code overrides data.
-    if locenv_find_project_manifest; then
-        locenv_parse_ini "$PROJECT_MANIFEST"
+    # Manifest (.demmsoo.ini): declarative data, parsed not executed, no trust
+    # needed. Applied before .demmsoo.sh so code overrides data.
+    if demmsoo_find_project_manifest; then
+        demmsoo_parse_ini "$PROJECT_MANIFEST"
         for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
             section="${INI_SECTIONS[index]}"
             if [[ $section == 'project' ]]; then
-                locenv_apply_manifest_project "$((index + 1))"
+                demmsoo_apply_manifest_project "$((index + 1))"
             fi
         done
     fi
 
-    if locenv_find_project_config; then
+    if demmsoo_find_project_config; then
         config_dir="$(dirname "$PROJECT_CONFIG")"
-        PROJECT_LOCKFILE="$config_dir/.locenv.lock"
+        PROJECT_LOCKFILE="$config_dir/.demmsoo.lock"
         [[ -f $PROJECT_LOCKFILE ]] || PROJECT_LOCKFILE=''
 
-        if ! locenv_dir_is_trusted "$config_dir" "$(locenv_digest "$PROJECT_CONFIG")"; then
-            printf 'locenv: ignoring untrusted project config %s. Approve it with "locenv allow".\n' "$PROJECT_CONFIG" >&2
+        if ! demmsoo_dir_is_trusted "$config_dir" "$(demmsoo_digest "$PROJECT_CONFIG")"; then
+            printf 'demmsoo: ignoring untrusted project config %s. Approve it with "demmsoo allow".\n' "$PROJECT_CONFIG" >&2
         else
             PROJECT_TRUSTED=true
             # shellcheck disable=SC1090
@@ -537,13 +537,13 @@ load_locenv_config() {
     else
         # No project config: the lockfile (if any) still applies on its own,
         # so a project can ship only generated data.
-        locenv_find_project_lockfile || true
+        demmsoo_find_project_lockfile || true
     fi
 
-    # Lockfile (.locenv.lock): generated data, parsed not executed, no trust
+    # Lockfile (.demmsoo.lock): generated data, parsed not executed, no trust
     # needed. Wins over every other source (image only).
     if [[ -n $PROJECT_LOCKFILE ]]; then
-        locenv_parse_ini "$PROJECT_LOCKFILE"
+        demmsoo_parse_ini "$PROJECT_LOCKFILE"
     fi
 }
 
@@ -553,45 +553,45 @@ subcommand_usage() {
     case "$1" in
     add)
         cat <<'EOF'
-Usage: locenv add TOOL [TOOL...]
-       locenv add NAME:IMAGE_TAG
-       locenv add NAME --image IMAGE
+Usage: demmsoo add TOOL [TOOL...]
+       demmsoo add NAME:IMAGE_TAG
+       demmsoo add NAME --image IMAGE
 
 Install the commands of one or more tools as permanent shims in
 ~/.local/bin. If a tool uses a custom image, the image is built on first
-use. The tool must be defined in the locenv registry. Each command
+use. The tool must be defined in the demmsoo registry. Each command
 behaves like a native executable.
 
-  locenv add TOOL [TOOL...]
+  demmsoo add TOOL [TOOL...]
       Install the commands of one or more registered tools.
 
-      Example: locenv add jq python
+      Example: demmsoo add jq python
 
-  locenv add NAME:IMAGE_TAG
+  demmsoo add NAME:IMAGE_TAG
       Define a custom tool not present in the registry and install its
       command: the command name is the last segment of the image reference
       (without tag), the executable inside the container has the same
       name. The definition is saved as data in
-      ~/.config/locenv/custom-tools.ini and survives across shells;
-      "locenv remove NAME" deletes the definition together with the shims
+      ~/.config/demmsoo/custom-tools.ini and survives across shells;
+      "demmsoo remove NAME" deletes the definition together with the shims
       and images.
 
       A tag is mandatory in this form, so the image is never floating.
 
-      Example: locenv add alpine/helm:3.14   (defines and installs helm)
+      Example: demmsoo add alpine/helm:3.14   (defines and installs helm)
 
-  locenv add NAME --image IMAGE
+  demmsoo add NAME --image IMAGE
       Pin an already registered tool to an image (same effect as a
-      [NAME] section in .locenv.ini, but saved for every project), or
+      [NAME] section in .demmsoo.ini, but saved for every project), or
       define a custom tool with an image reference too complex for the
       short form (registry with port, digest).
 
-      Example: locenv add python --image python:3.11-alpine
+      Example: demmsoo add python --image python:3.11-alpine
 EOF
         ;;
     list)
         cat <<'EOF'
-Usage: locenv list [--all]
+Usage: demmsoo list [--all]
 
 Show the tools whose shims are installed in ~/.local/bin, with their
 image and commands.
@@ -600,22 +600,22 @@ Options:
   --all    Show every registered tool, including the ones that are not
            installed yet.
 
-Example: locenv list --all
+Example: demmsoo list --all
 EOF
         ;;
     search)
         cat <<'EOF'
-Usage: locenv search TERM
+Usage: demmsoo search TERM
 
 Search Docker Hub for images. Official images come first, then the most
 popular ones.
 
-Example: locenv search php
+Example: demmsoo search php
 EOF
         ;;
     run)
         cat <<'EOF'
-Usage: locenv run --image IMAGE [RUN_OPTIONS] -- COMMAND [COMMAND_ARGS...]
+Usage: demmsoo run --image IMAGE [RUN_OPTIONS] -- COMMAND [COMMAND_ARGS...]
 
 Run a one-off command in an arbitrary image, without installing a
 permanent shim.
@@ -626,77 +626,77 @@ Run options:
   --env KEY=VALUE, -e KEY=VALUE Environment variable, repeatable.
   --mount HOST:CONTAINER[:ro]   Extra volume, repeatable.
 
-Example: locenv run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
+Example: demmsoo run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
 EOF
         ;;
     remove)
         cat <<'EOF'
-Usage: locenv remove TOOL [TOOL...] [--dry-run]
-       locenv remove --all [--dry-run]
+Usage: demmsoo remove TOOL [TOOL...] [--dry-run]
+       demmsoo remove --all [--dry-run]
 
 Remove the commands, images and cache of one or more tools. Resources
 still used by other installed tools are kept, and project files
-(.locenv.ini, .locenv.sh, .locenv.lock) are never touched. Useful to
+(.demmsoo.ini, .demmsoo.sh, .demmsoo.lock) are never touched. Useful to
 clean up a tool that was installed only to try it.
 
 Options:
   --all          Remove every registered tool.
   --dry-run, -n  Only show what would be removed.
 
-Example: locenv remove php --dry-run
+Example: demmsoo remove php --dry-run
 EOF
         ;;
     config)
         cat <<'EOF'
-Usage: locenv config [COMMAND]
+Usage: demmsoo config [COMMAND]
 
 Show where the configuration is loaded from and how a command is
-resolved: the global config, the project manifest (.locenv.ini), the
-project config (.locenv.sh), the lockfile (.locenv.lock) and the trust
+resolved: the global config, the project manifest (.demmsoo.ini), the
+project config (.demmsoo.sh), the lockfile (.demmsoo.lock) and the trust
 state.
 EOF
         ;;
     allow)
         cat <<'EOF'
-Usage: locenv allow [DIR]
+Usage: demmsoo allow [DIR]
 
-Approve the project config (.locenv.sh) of a directory (default: the
+Approve the project config (.demmsoo.sh) of a directory (default: the
 current project). The approval is bound to the content of the file: any
 later edit requires a new approval.
 EOF
         ;;
     deny)
         cat <<'EOF'
-Usage: locenv deny [DIR]
+Usage: demmsoo deny [DIR]
 
 Revoke the approval for a project directory. The project config
-(.locenv.sh) is ignored again; the manifest and the lockfile are data and
+(.demmsoo.sh) is ignored again; the manifest and the lockfile are data and
 keep applying.
 EOF
         ;;
     lock)
         cat <<'EOF'
-Usage: locenv lock [TOOL...]
+Usage: demmsoo lock [TOOL...]
 
-Write a .locenv.lock file that pins the image of each tool (using the
+Write a .demmsoo.lock file that pins the image of each tool (using the
 local image ID when available). The lockfile wins over the image settings
-of .locenv.ini and .locenv.sh.
+of .demmsoo.ini and .demmsoo.sh.
 EOF
         ;;
     esac
-    printf '\nRun "locenv --help" for the list of subcommands.\n'
+    printf '\nRun "demmsoo --help" for the list of subcommands.\n'
     exit 0
 }
 
-handle_locenv_config() {
+handle_demmsoo_config() {
     local requested="${1:-}"
 
     if [[ $requested == -h || $requested == --help ]]; then
         subcommand_usage config
     fi
 
-    printf 'global config:    %s' "$LOCENV_GLOBAL_CONFIG"
-    if [[ -f $LOCENV_GLOBAL_CONFIG ]]; then
+    printf 'global config:    %s' "$DEMMSOO_GLOBAL_CONFIG"
+    if [[ -f $DEMMSOO_GLOBAL_CONFIG ]]; then
         printf ' (present)\n'
     else
         printf ' (not present)\n'
@@ -715,7 +715,7 @@ handle_locenv_config() {
         if [[ $PROJECT_TRUSTED == true ]]; then
             printf ' (trusted)\n'
         else
-            printf ' (not trusted; run "locenv allow")\n'
+            printf ' (not trusted; run "demmsoo allow")\n'
         fi
     fi
 
@@ -743,7 +743,7 @@ handle_locenv_config() {
     fi
 }
 
-handle_locenv_allow() {
+handle_demmsoo_allow() {
     local dir="${1:-}" candidate
 
     if [[ $dir == -h || $dir == --help ]]; then
@@ -754,29 +754,29 @@ handle_locenv_allow() {
         if [[ -n $PROJECT_CONFIG ]]; then
             dir="$(dirname "$PROJECT_CONFIG")"
         else
-            error 'no project config found from the current directory; run locenv allow inside the project or pass a directory.'
+            error 'no project config found from the current directory; run demmsoo allow inside the project or pass a directory.'
         fi
     fi
     if [[ ! -d $dir ]]; then
         error "not a directory: $dir"
     fi
-    candidate="$dir/.locenv.sh"
+    candidate="$dir/.demmsoo.sh"
     if [[ ! -f $candidate ]]; then
         error "no project config found in: $dir"
     fi
 
-    printf 'Allow locenv config %s (digest %s)? [y/N] ' "$candidate" "$(locenv_digest "$candidate" | cut -c1-12)"
+    printf 'Allow demmsoo config %s (digest %s)? [y/N] ' "$candidate" "$(demmsoo_digest "$candidate" | cut -c1-12)"
     local reply=''
     read -r reply || reply=''
     if [[ $reply != y && $reply != Y ]]; then
         error 'not confirmed; the config remains untrusted.'
     fi
 
-    locenv_trust_record "$dir" "$candidate"
-    printf 'locenv: config trusted for %s\n' "$dir"
+    demmsoo_trust_record "$dir" "$candidate"
+    printf 'demmsoo: config trusted for %s\n' "$dir"
 }
 
-handle_locenv_deny() {
+handle_demmsoo_deny() {
     local dir="${1:-}" store
 
     if [[ $dir == -h || $dir == --help ]]; then
@@ -790,16 +790,16 @@ handle_locenv_deny() {
             dir="$PWD"
         fi
     fi
-    store="$(locenv_trust_store_file "$dir")"
+    store="$(demmsoo_trust_store_file "$dir")"
     if [[ ! -f $store ]]; then
-        printf 'locenv: no trust record for %s\n' "$dir"
+        printf 'demmsoo: no trust record for %s\n' "$dir"
         return 0
     fi
     rm -f "$store"
-    printf 'locenv: trust removed for %s\n' "$dir"
+    printf 'demmsoo: trust removed for %s\n' "$dir"
 }
 
-handle_locenv_lock() {
+handle_demmsoo_lock() {
     local -a requested=("$@")
     local -a tools=()
     local -a available=()
@@ -811,7 +811,7 @@ handle_locenv_lock() {
         fi
     done
 
-    for tool_name in $(locenv_all_tools); do
+    for tool_name in $(demmsoo_all_tools); do
         available+=("$tool_name")
         if [[ ${#requested[@]} -eq 0 ]]; then
             tools+=("$tool_name")
@@ -821,13 +821,13 @@ handle_locenv_lock() {
     done
 
     for tool_name in "${requested[@]}"; do
-        if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
+        if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
             error "unknown tool: $tool_name. Available tools: ${available[*]}."
         fi
     done
 
     if [[ ${#tools[@]} -eq 0 ]]; then
-        error 'locenv lock: no matching tools.'
+        error 'demmsoo lock: no matching tools.'
     fi
 
     if [[ -n $PROJECT_CONFIG ]]; then
@@ -835,16 +835,16 @@ handle_locenv_lock() {
     else
         lock_dir="$PWD"
     fi
-    lock_path="$lock_dir/.locenv.lock"
+    lock_path="$lock_dir/.demmsoo.lock"
 
     {
-        printf '# locenv lockfile. Generated by "locenv lock"; do not edit by hand.\n'
-        printf '# Pins the image per command. The lockfile wins over .locenv.ini and .locenv.sh.\n\n'
+        printf '# demmsoo lockfile. Generated by "demmsoo lock"; do not edit by hand.\n'
+        printf '# Pins the image per command. The lockfile wins over .demmsoo.ini and .demmsoo.sh.\n\n'
         for tool_name in "${tools[@]}"; do
-            "locenv_tool_${tool_name}"
+            "demmsoo_tool_${tool_name}"
             for tool_command in "${TOOL_COMMANDS[@]}"; do
-                if declare -F "locenv_override_${tool_command}" >/dev/null; then
-                    "locenv_override_${tool_command}"
+                if declare -F "demmsoo_override_${tool_command}" >/dev/null; then
+                    "demmsoo_override_${tool_command}"
                 fi
                 image_id="$TOOL_IMAGE"
                 if docker image inspect "$TOOL_IMAGE" >/dev/null 2>&1; then
@@ -857,23 +857,23 @@ handle_locenv_lock() {
         done
     } >"$lock_path"
 
-    printf 'locenv: lockfile written: %s\n' "$lock_path"
+    printf 'demmsoo: lockfile written: %s\n' "$lock_path"
 }
 
-load_locenv_config
+load_demmsoo_config
 
 usage() {
     cat <<'EOF'
-LocEnv runs developer tools inside Docker containers, without installing
+Demmsoo runs developer tools inside Docker containers, without installing
 them on your machine. Tool commands (php, node, composer, ...) accept the
 same arguments as the original executables.
 
 Usage:
-  locenv SUBCOMMAND [ARGUMENTS...]
+  demmsoo SUBCOMMAND [ARGUMENTS...]
   TOOL [WRAPPER_OPTIONS...] [--] [COMMAND_ARGUMENTS...]
 
-No tool is preinstalled: install the ones you need with "locenv add",
-and find more with "locenv search" and "locenv list".
+No tool is preinstalled: install the ones you need with "demmsoo add",
+and find more with "demmsoo search" and "demmsoo list".
 
 Subcommands:
   add      Install the commands of one or more tools as permanent shims.
@@ -882,23 +882,23 @@ Subcommands:
   run      Run a one-off command in an arbitrary image.
   remove   Remove the commands, images and cache of tools.
   config   Show where the configuration is loaded from.
-  allow    Approve the project config (.locenv.sh) of a directory.
+  allow    Approve the project config (.demmsoo.sh) of a directory.
   deny     Revoke the approval for a project directory.
-  lock     Write a .locenv.lock file pinning the image of each tool.
+  lock     Write a .demmsoo.lock file pinning the image of each tool.
 
 Wrapper options (accepted only immediately after the tool command name;
 as soon as a command argument is found, the rest is passed untouched):
-  --locenv-root, --ler          Run the command as root in the container
-  --locenv-port PORT            Publish the same host and container port
-  --locenv-port HOST:CONTAINER  Publish different host and container ports
-  --locenv-help, --leh          Show this help
+  --demmsoo-root, --ler          Run the command as root in the container
+  --demmsoo-port PORT            Publish the same host and container port
+  --demmsoo-port HOST:CONTAINER  Publish different host and container ports
+  --demmsoo-help, --leh          Show this help
 
-Run "locenv SUBCOMMAND --help" for the details of a subcommand.
+Run "demmsoo SUBCOMMAND --help" for the details of a subcommand.
 EOF
 }
 
 case "$SELF_NAME" in
-.locenv-dispatcher)
+.demmsoo-dispatcher)
     [[ $# -gt 0 ]] || error 'internal dispatcher requires a shim command.'
     command_name="$1"
     shift
@@ -920,20 +920,20 @@ while (($# > 0)); do
     fi
 
     case "$1" in
-    --locenv-root | --ler)
-        wrapper_options+=(--locenv-root)
+    --demmsoo-root | --ler)
+        wrapper_options+=(--demmsoo-root)
         ;;
-    --locenv-port | --lep)
-        [[ $# -ge 2 ]] || error '--locenv-port requires a value.'
-        wrapper_options+=(--locenv-port "$2")
+    --demmsoo-port | --lep)
+        [[ $# -ge 2 ]] || error '--demmsoo-port requires a value.'
+        wrapper_options+=(--demmsoo-port "$2")
         publish_requested=true
         shift
         ;;
-    --locenv-port=* | --lep=*)
-        wrapper_options+=(--locenv-port "${1#*=}")
+    --demmsoo-port=* | --lep=*)
+        wrapper_options+=(--demmsoo-port "${1#*=}")
         publish_requested=true
         ;;
-    --locenv-help | --leh)
+    --demmsoo-help | --leh)
         usage
         exit 0
         ;;
@@ -966,8 +966,8 @@ resolve_tool_name() {
     TOOL_HOOKS=()
     TOOL_RUN=()
 
-    for tool_function in $(locenv_all_tools); do
-        "locenv_tool_${tool_function}"
+    for tool_function in $(demmsoo_all_tools); do
+        "demmsoo_tool_${tool_function}"
         if [[ " ${TOOL_COMMANDS[*]} " == *" $name "* ]]; then
             matched=true
             break
@@ -984,20 +984,20 @@ resolve_tool_name() {
     if [[ -n $PROJECT_MANIFEST ]]; then
         for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
             if [[ ${INI_SECTIONS[index]} == "$name" ]]; then
-                locenv_apply_ini_section "$name" "$((index + 1))"
+                demmsoo_apply_ini_section "$name" "$((index + 1))"
             fi
         done
     fi
 
-    if declare -F "locenv_override_${name}" >/dev/null; then
-        "locenv_override_${name}"
+    if declare -F "demmsoo_override_${name}" >/dev/null; then
+        "demmsoo_override_${name}"
     fi
 
     # Lockfile section for this command (data, highest priority, image only).
     if [[ -n $PROJECT_LOCKFILE ]]; then
         for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
             if [[ ${INI_SECTIONS[index]} == "$name" ]]; then
-                locenv_apply_ini_section "$name" "$((index + 1))"
+                demmsoo_apply_ini_section "$name" "$((index + 1))"
             fi
         done
     fi
@@ -1008,7 +1008,7 @@ resolve_tool() {
 
     image="$TOOL_IMAGE"
     # Empty TOOL_CONTAINER_COMMAND means pass-through: command_args become the
-    # container command verbatim (used by locenv run and by images that rely
+    # container command verbatim (used by demmsoo run and by images that rely
     # on their own ENTRYPOINT). Use ${var-default}, not ${var:-default}.
     container_command="${TOOL_CONTAINER_COMMAND-$command_name}"
     cache_name="$TOOL_CACHE_NAME"
@@ -1025,17 +1025,17 @@ resolve_tool() {
     tool_run=("${TOOL_RUN[@]}")
 }
 
-locenv_shim_template() {
+demmsoo_shim_template() {
     cat <<'SHIM'
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
 
 command_name="${0##*/}"
-dispatcher="${HOME:?HOME is not set}/.local/bin/.locenv-dispatcher"
+dispatcher="${HOME:?HOME is not set}/.local/bin/.demmsoo-dispatcher"
 
 if [[ ! -x "$dispatcher" ]]; then
-    printf 'locenv: dispatcher not found: %s\n' "$dispatcher" >&2
+    printf 'demmsoo: dispatcher not found: %s\n' "$dispatcher" >&2
     printf 'Run build.sh to install or repair the environment.\n' >&2
     exit 1
 fi
@@ -1044,37 +1044,37 @@ exec "$dispatcher" "$command_name" "$@"
 SHIM
 }
 
-# True when at least one command of the tool is installed as a locenv shim
-# in ~/.local/bin. A file that is not a locenv shim does not count.
+# True when at least one command of the tool is installed as a demmsoo shim
+# in ~/.local/bin. A file that is not a demmsoo shim does not count.
 tool_is_installed() {
     local tool_command destination
     for tool_command in "${TOOL_COMMANDS[@]}"; do
         destination="$HOME/.local/bin/$tool_command"
-        if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
+        if [[ -f $destination ]] && grep -Fq '.demmsoo-dispatcher' "$destination" 2>/dev/null; then
             return 0
         fi
     done
     return 1
 }
 
-handle_locenv_list() {
+handle_demmsoo_list() {
     local tool_name marker show_all=false argument
 
     for argument in "$@"; do
         case "$argument" in
         --all) show_all=true ;;
         -h | --help) subcommand_usage list ;;
-        *) error "unknown locenv list option: $argument" ;;
+        *) error "unknown demmsoo list option: $argument" ;;
         esac
     done
 
-    for tool_name in $(locenv_all_tools); do
+    for tool_name in $(demmsoo_all_tools); do
         TOOL_RUN=()
         marker=''
-        if [[ " ${LOCENV_EXTRA_TOOLS[*]} " == *" $tool_name "* ]]; then
+        if [[ " ${DEMMSOO_EXTRA_TOOLS[*]} " == *" $tool_name "* ]]; then
             marker=' (project)'
         fi
-        "locenv_tool_${tool_name}"
+        "demmsoo_tool_${tool_name}"
         if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
             marker="$marker (custom)"
         fi
@@ -1096,7 +1096,7 @@ derived_image_name() {
         hash_input+=$'\n'"$line"
     done
     hash="$(printf '%s' "$hash_input" | sha256sum | cut -c1-12)"
-    printf 'locenv/%s:%s' "$tool_name" "$hash"
+    printf 'demmsoo/%s:%s' "$tool_name" "$hash"
 }
 
 # If the tool (or a config override) declares TOOL_RUN instructions, build a
@@ -1109,7 +1109,7 @@ ensure_tool_image() {
     derived="$(derived_image_name "$TOOL_NAME" "$image" "${tool_run[@]}")"
 
     if ! docker image inspect "$derived" >/dev/null 2>&1; then
-        printf 'locenv: building custom image %s (base: %s)...\n' "$derived" "$image" >&2
+        printf 'demmsoo: building custom image %s (base: %s)...\n' "$derived" "$image" >&2
         temporary_context="$(mktemp -d)"
         {
             printf 'FROM %s\n' "$image"
@@ -1312,7 +1312,7 @@ fold_url() {
 
 # Search Docker Hub and print the results sorted by official status and star
 # count. Uses the `docker search` command (docker is already a requirement).
-handle_locenv_search() {
+handle_demmsoo_search() {
     local term="${1:-}"
     local official stars name description url
     local -a names=() star_counts=() descriptions=() urls=()
@@ -1325,7 +1325,7 @@ handle_locenv_search() {
     fi
 
     if [[ -z $term ]]; then
-        error 'locenv search requires a search term.'
+        error 'demmsoo search requires a search term.'
     fi
 
     # The `|` separator (not a tab) is required: IsOfficial is empty for
@@ -1473,7 +1473,7 @@ command_name_from_image() {
 custom_image_split() {
     local argument="$1" name tag
     if [[ $argument == *@* ]]; then
-        error "locenv add: digests are not supported in the short form: $argument. Use: locenv add NAME --image IMAGE."
+        error "demmsoo add: digests are not supported in the short form: $argument. Use: demmsoo add NAME --image IMAGE."
     fi
     name="${argument%%:*}"
     tag="${argument#*:}"
@@ -1481,17 +1481,17 @@ custom_image_split() {
     if [[ $name == "$argument" ]]; then
         # No tag: creating a tool pointing at an unpinned image would be a
         # silent surprise, so the short form requires a tag.
-        error "locenv add: $name is not in the registry. Give an image with a tag: locenv add ${name}:IMAGE_TAG."
+        error "demmsoo add: $name is not in the registry. Give an image with a tag: demmsoo add ${name}:IMAGE_TAG."
     fi
     if [[ ! $name =~ ^[a-z][a-z0-9_-]*$ ]]; then
-        error "locenv add: '$name' is not a valid command name (from $argument)."
+        error "demmsoo add: '$name' is not a valid command name (from $argument)."
     fi
-    [[ $tag == *:* ]] && error "locenv add: ambiguous image reference: $argument. Use: locenv add ${name} --image '$argument'."
+    [[ $tag == *:* ]] && error "demmsoo add: ambiguous image reference: $argument. Use: demmsoo add ${name} --image '$argument'."
     IMAGE_NAME="$name"
     IMAGE_REF="$argument"
 }
 
-handle_locenv_add() {
+handle_demmsoo_add() {
     local -a arguments=("$@")
     local -a requested=()
     local -a available=()
@@ -1508,11 +1508,11 @@ handle_locenv_add() {
             subcommand_usage add
             ;;
         --image)
-            ((index > 0 && index + 1 < ${#arguments[@]})) || error 'use locenv add NAME --image IMAGE (the name must come first).'
+            ((index > 0 && index + 1 < ${#arguments[@]})) || error 'use demmsoo add NAME --image IMAGE (the name must come first).'
             name="${arguments[index - 1]}"
-            [[ $name != -* ]] || error 'use locenv add NAME --image IMAGE (the name must come first).'
+            [[ $name != -* ]] || error 'use demmsoo add NAME --image IMAGE (the name must come first).'
             # The name may already have been queued as a plain tool when it
-            # is a registry tool (locenv add php --image ...): move it out
+            # is a registry tool (demmsoo add php --image ...): move it out
             # of the plain list, otherwise it would be processed twice.
             if [[ ${requested[${#requested[@]} - 1]:-} == "$name" ]]; then
                 unset 'requested[${#requested[@]} - 1]'
@@ -1522,9 +1522,9 @@ handle_locenv_add() {
             index=$((index + 1))
             ;;
         --image=*)
-            ((index > 0)) || error 'use locenv add NAME --image=IMAGE (the name must come first).'
+            ((index > 0)) || error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
             name="${arguments[index - 1]}"
-            [[ $name != -* ]] || error 'use locenv add NAME --image=IMAGE (the name must come first).'
+            [[ $name != -* ]] || error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
             if [[ ${requested[${#requested[@]} - 1]:-} == "$name" ]]; then
                 unset 'requested[${#requested[@]} - 1]'
             fi
@@ -1532,7 +1532,7 @@ handle_locenv_add() {
             pin_images+=("${argument#*=}")
             ;;
         -*)
-            error "unknown locenv add option: $argument"
+            error "unknown demmsoo add option: $argument"
             ;;
         *)
             if [[ $argument == *:* ]]; then
@@ -1547,17 +1547,17 @@ handle_locenv_add() {
     done
 
     if [[ ${#requested[@]} -eq 0 && ${#pin_names[@]} -eq 0 ]]; then
-        error 'locenv add requires at least one tool name.'
+        error 'demmsoo add requires at least one tool name.'
     fi
 
-    for tool_name in $(locenv_all_tools); do
+    for tool_name in $(demmsoo_all_tools); do
         available+=("$tool_name")
     done
 
     # Plain names must exist as registry or project tools.
     for tool_name in "${requested[@]}"; do
-        if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
-            error "unknown tool: $tool_name. Available tools: ${available[*]}. For a tool that is not registered use: locenv add ${tool_name}:IMAGE_TAG."
+        if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
+            error "unknown tool: $tool_name. Available tools: ${available[*]}. For a tool that is not registered use: demmsoo add ${tool_name}:IMAGE_TAG."
         fi
     done
 
@@ -1570,10 +1570,10 @@ handle_locenv_add() {
         image_ref="${pin_images[index]}"
         [[ $image_ref =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "invalid image '$image_ref'."
         was_defined=''
-        if declare -F "locenv_tool_${name}" >/dev/null; then
+        if declare -F "demmsoo_tool_${name}" >/dev/null; then
             was_defined=1
-            "locenv_tool_${name}"
-            printf 'locenv: pinning %s to %s (saved in %s)\n' "$name" "$image_ref" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+            "demmsoo_tool_${name}"
+            printf 'demmsoo: pinning %s to %s (saved in %s)\n' "$name" "$image_ref" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
         else
             TOOL_NAME="$name"
             TOOL_COMMANDS=("$name")
@@ -1590,7 +1590,7 @@ handle_locenv_add() {
             TOOL_SERVER_ADAPTERS=()
             TOOL_HOOKS=()
             TOOL_RUN=()
-            printf 'locenv: defining %s from %s (saved in %s)\n' "$name" "$image_ref" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+            printf 'demmsoo: defining %s from %s (saved in %s)\n' "$name" "$image_ref" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
         fi
         TOOL_IMAGE="$image_ref"
         if [[ -n $was_defined ]]; then
@@ -1598,7 +1598,7 @@ handle_locenv_add() {
         else
             custom_tool_snapshot "$name" override-only
         fi
-        eval "locenv_tool_${name}() { locenv_replay_custom '$name' \"\$@\"; }"
+        eval "demmsoo_tool_${name}() { demmsoo_replay_custom '$name' \"\$@\"; }"
         requested+=("$name")
     done
 
@@ -1606,28 +1606,28 @@ handle_locenv_add() {
     # the section indexes the parser produced.
     PIN_SECTIONS=()
     PIN_INDEX=()
-    LOCENV_CUSTOM_DEFINED=()
+    DEMMSOO_CUSTOM_DEFINED=()
     load_custom_tools
 
     mkdir -p "$HOME/.local/bin"
 
     for tool_name in "${requested[@]}"; do
-        "locenv_tool_${tool_name}"
+        "demmsoo_tool_${tool_name}"
         for tool_command in "${TOOL_COMMANDS[@]}"; do
             destination="$HOME/.local/bin/$tool_command"
 
             if [[ -e $destination || -L $destination ]]; then
-                if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
-                    printf 'locenv: shim already installed, updating: %s\n' "$destination"
+                if [[ -f $destination ]] && grep -Fq '.demmsoo-dispatcher' "$destination" 2>/dev/null; then
+                    printf 'demmsoo: shim already installed, updating: %s\n' "$destination"
                 else
-                    printf 'locenv: refusing to overwrite existing file: %s\n' "$destination" >&2
+                    printf 'demmsoo: refusing to overwrite existing file: %s\n' "$destination" >&2
                     continue
                 fi
             else
-                printf 'locenv: installing shim: %s\n' "$destination"
+                printf 'demmsoo: installing shim: %s\n' "$destination"
             fi
 
-            shim_content="$(locenv_shim_template)"
+            shim_content="$(demmsoo_shim_template)"
             temporary_file="$(mktemp "${destination}.XXXXXX")"
             printf '%s\n' "$shim_content" >"$temporary_file"
             chmod 755 "$temporary_file"
@@ -1638,8 +1638,8 @@ handle_locenv_add() {
 
 # Remove a tool: remove its shims, derived images, base image and cache bucket.
 # A shared resource is removed only when no remaining tool uses it. Project
-# files (.locenv.ini, .locenv.sh, .locenv.lock) are never touched.
-handle_locenv_remove() {
+# files (.demmsoo.ini, .demmsoo.sh, .demmsoo.lock) are never touched.
+handle_demmsoo_remove() {
     local -a arguments=("$@")
     local -a requested=() removed=() available=()
     local -a remaining_images=() remaining_names=() remaining_caches=()
@@ -1655,7 +1655,7 @@ handle_locenv_remove() {
             subcommand_usage remove
             ;;
         -*)
-            error "unknown locenv remove option: $argument"
+            error "unknown demmsoo remove option: $argument"
             ;;
         *)
             requested+=("$argument")
@@ -1664,10 +1664,10 @@ handle_locenv_remove() {
     done
 
     if [[ $all != true && ${#requested[@]} -eq 0 ]]; then
-        error 'locenv remove requires at least one tool name (or --all).'
+        error 'demmsoo remove requires at least one tool name (or --all).'
     fi
 
-    for tool_name in $(locenv_all_tools); do
+    for tool_name in $(demmsoo_all_tools); do
         available+=("$tool_name")
         if [[ $all == true ]]; then
             removed+=("$tool_name")
@@ -1676,7 +1676,7 @@ handle_locenv_remove() {
 
     if [[ $all != true ]]; then
         for tool_name in "${requested[@]}"; do
-            if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
+            if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
                 error "unknown tool: $tool_name. Available tools: ${available[*]}."
             fi
             removed+=("$tool_name")
@@ -1694,8 +1694,8 @@ handle_locenv_remove() {
         if [[ $keep != true ]]; then
             continue
         fi
-        if declare -F "locenv_tool_${tool_name}" >/dev/null; then
-            "locenv_tool_${tool_name}"
+        if declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
+            "demmsoo_tool_${tool_name}"
             remaining_images+=("$TOOL_IMAGE")
             remaining_names+=("$TOOL_NAME")
             if [[ -n $TOOL_CACHE_NAME ]]; then
@@ -1705,26 +1705,26 @@ handle_locenv_remove() {
     done
 
     for tool_name in "${removed[@]}"; do
-        "locenv_tool_${tool_name}"
+        "demmsoo_tool_${tool_name}"
 
-        # Shims: only files that are locenv shims are removed.
+        # Shims: only files that are demmsoo shims are removed.
         for tool_command in "${TOOL_COMMANDS[@]}"; do
             destination="$HOME/.local/bin/$tool_command"
             if [[ -e $destination ]]; then
-                if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
+                if [[ -f $destination ]] && grep -Fq '.demmsoo-dispatcher' "$destination" 2>/dev/null; then
                     actions+=("shim:$destination")
                 else
-                    notes+=("shim: $destination is not a locenv shim; skipped.")
+                    notes+=("shim: $destination is not a demmsoo shim; skipped.")
                 fi
             fi
         done
 
-        # Custom definition: a tool defined by "locenv add NAME:IMAGE" (or
-        # pinned with "locenv add NAME --image IMAGE") lives in the
+        # Custom definition: a tool defined by "demmsoo add NAME:IMAGE" (or
+        # pinned with "demmsoo add NAME --image IMAGE") lives in the
         # custom-tools file. Removing the tool must forget the definition
         # too, otherwise it stays registered and keeps showing up in
-        # "locenv list --all" after its shim is gone.
-        if [[ " ${LOCENV_CUSTOM_DEFINED[*]} " == *" $tool_name "* ]]; then
+        # "demmsoo list --all" after its shim is gone.
+        if [[ " ${DEMMSOO_CUSTOM_DEFINED[*]} " == *" $tool_name "* ]]; then
             actions+=("definition:$tool_name")
         fi
 
@@ -1737,7 +1737,7 @@ handle_locenv_remove() {
                 fi
             done
             if [[ $keep == true ]]; then
-                cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/$TOOL_CACHE_NAME"
+                cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/demmsoo/$TOOL_CACHE_NAME"
                 if [[ -d $cache_dir ]]; then
                     actions+=("cache:$cache_dir")
                 fi
@@ -1745,7 +1745,7 @@ handle_locenv_remove() {
         fi
 
         if command -v docker >/dev/null 2>&1; then
-            # Derived images (locenv/<name>:<digest>): removed only while no
+            # Derived images (demmsoo/<name>:<digest>): removed only while no
             # remaining tool shares the same canonical name.
             keep=true
             for argument in "${remaining_names[@]}"; do
@@ -1758,7 +1758,7 @@ handle_locenv_remove() {
                     if [[ -n $image_name ]]; then
                         actions+=("image:$image_name")
                     fi
-                done < <(docker images "locenv/$TOOL_NAME" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+                done < <(docker images "demmsoo/$TOOL_NAME" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
             fi
 
             # Base image: removed only when no remaining tool references it,
@@ -1806,7 +1806,7 @@ handle_locenv_remove() {
     else
         for argument in "${actions[@]}"; do
             if [[ ${argument%%:*} == definition ]]; then
-                printf '  remove: definition of %s (%s)\n' "${argument#*:}" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+                printf '  remove: definition of %s (%s)\n' "${argument#*:}" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
             else
                 printf '  remove: %s\n' "${argument#*:}"
             fi
@@ -1844,10 +1844,10 @@ handle_locenv_remove() {
     done
 
     printf '%s\n' 'Remove complete.'
-    printf '%s\n' 'Project files (.locenv.ini, .locenv.sh, .locenv.lock) were left untouched.'
+    printf '%s\n' 'Project files (.demmsoo.ini, .demmsoo.sh, .demmsoo.lock) were left untouched.'
 }
 
-handle_locenv_run() {
+handle_demmsoo_run() {
     local -a arguments=("$@")
     local index argument
     local run_image=''
@@ -1862,7 +1862,7 @@ handle_locenv_run() {
     tool_cache_env=()
     tool_server_trigger=''
     tool_server_engine=''
-    # Metadata only: consumed by tool definitions, not by locenv run.
+    # Metadata only: consumed by tool definitions, not by demmsoo run.
     # shellcheck disable=SC2034
     tool_server_adapters=()
     tool_hooks=()
@@ -1871,35 +1871,35 @@ handle_locenv_run() {
     case "${arguments[0]:-}" in
     run) ;;
     add)
-        handle_locenv_add "${arguments[@]:1}"
+        handle_demmsoo_add "${arguments[@]:1}"
         exit 0
         ;;
     list)
-        handle_locenv_list "${arguments[@]:1}"
+        handle_demmsoo_list "${arguments[@]:1}"
         exit 0
         ;;
     search)
-        handle_locenv_search "${arguments[@]:1}"
+        handle_demmsoo_search "${arguments[@]:1}"
         exit 0
         ;;
     remove)
-        handle_locenv_remove "${arguments[@]:1}"
+        handle_demmsoo_remove "${arguments[@]:1}"
         exit 0
         ;;
     config)
-        handle_locenv_config "${arguments[@]:1}"
+        handle_demmsoo_config "${arguments[@]:1}"
         exit 0
         ;;
     allow)
-        handle_locenv_allow "${arguments[@]:1}"
+        handle_demmsoo_allow "${arguments[@]:1}"
         exit 0
         ;;
     deny)
-        handle_locenv_deny "${arguments[@]:1}"
+        handle_demmsoo_deny "${arguments[@]:1}"
         exit 0
         ;;
     lock)
-        handle_locenv_lock "${arguments[@]:1}"
+        handle_demmsoo_lock "${arguments[@]:1}"
         exit 0
         ;;
     -h | --help)
@@ -1907,7 +1907,7 @@ handle_locenv_run() {
         exit 0
         ;;
     *)
-        error "unknown locenv subcommand: ${arguments[0]:-}. Supported: add, allow, config, deny, list, lock, remove, run, search."
+        error "unknown demmsoo subcommand: ${arguments[0]:-}. Supported: add, allow, config, deny, list, lock, remove, run, search."
         ;;
     esac
 
@@ -1951,8 +1951,8 @@ handle_locenv_run() {
             tool_mounts+=("${argument#*=}")
             ;;
         --)
-            ((index + 1 < ${#arguments[@]})) || error 'locenv run requires a command after --.'
-            [[ -n $run_image ]] || error 'locenv run requires --image.'
+            ((index + 1 < ${#arguments[@]})) || error 'demmsoo run requires a command after --.'
+            [[ -n $run_image ]] || error 'demmsoo run requires --image.'
             [[ $run_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "Invalid image: $run_image."
 
             image="$run_image"
@@ -1962,16 +1962,16 @@ handle_locenv_run() {
             return 0
             ;;
         *)
-            error "unknown locenv run option: $argument"
+            error "unknown demmsoo run option: $argument"
             ;;
         esac
     done
 
-    error 'locenv run requires a command after --.'
+    error 'demmsoo run requires a command after --.'
 }
 
-if [[ $command_name == 'locenv' ]]; then
-    handle_locenv_run "${command_args[@]}"
+if [[ $command_name == 'demmsoo' ]]; then
+    handle_demmsoo_run "${command_args[@]}"
 else
     resolve_tool
     ensure_tool_image
@@ -2004,7 +2004,7 @@ for tool_mount in "${tool_mounts[@]}"; do
     if [[ $tool_mount == /*:* && $tool_mount != "$working_dir"* ]]; then
         case "${tool_mount%%:*}" in
         / | /etc | /var | /usr | /bin | /sbin | /lib | /lib64 | /boot | /root | /home)
-            printf 'locenv: warning: mounting system path %s into the container.\n' "${tool_mount%%:*}" >&2
+            printf 'demmsoo: warning: mounting system path %s into the container.\n' "${tool_mount%%:*}" >&2
             ;;
         esac
     fi
@@ -2016,7 +2016,7 @@ for tool_env_pair in "${tool_env[@]}"; do
 done
 
 if [[ -n $cache_name ]]; then
-    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/$cache_name"
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/demmsoo/$cache_name"
     mkdir -p "$cache_dir"
 
     volume_options+=(-v "$cache_dir:$tool_cache_mount")
@@ -2049,11 +2049,11 @@ add_publish() {
 
 for ((index = 0; index < ${#wrapper_options[@]}; index++)); do
     case "${wrapper_options[index]}" in
-    --locenv-root)
+    --demmsoo-root)
         user_options=()
         ;;
-    --locenv-port)
-        ((index + 1 < ${#wrapper_options[@]})) || error '--locenv-port requires a value.'
+    --demmsoo-port)
+        ((index + 1 < ${#wrapper_options[@]})) || error '--demmsoo-port requires a value.'
         add_publish "${wrapper_options[index + 1]}"
         index=$((index + 1))
         ;;
@@ -2129,11 +2129,11 @@ set_adapter_spec() {
 
     # Custom adapters (defined in the configuration files) win over the
     # built-in table.
-    if declare -F locenv_custom_adapter_spec >/dev/null &&
-        locenv_custom_adapter_spec "$ADAPTER"; then
+    if declare -F demmsoo_custom_adapter_spec >/dev/null &&
+        demmsoo_custom_adapter_spec "$ADAPTER"; then
         :
     else
-        locenv_adapter_spec "$ADAPTER" || return 1
+        demmsoo_adapter_spec "$ADAPTER" || return 1
     fi
 
     # The effective port starts as the adapter default and may be
@@ -2187,7 +2187,7 @@ normalize_standard_server_options() {
         fi
     done
 
-    is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
+    is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --demmsoo-port explicitly."
     ensure_publish_for_port "$SERVER_PORT"
     [[ $has_host == true ]] || append_server_args "$ADAPTER_HOST_LONG" '0.0.0.0'
     [[ $has_port == true ]] || append_server_args "$ADAPTER_PORT_LONG" "$SERVER_PORT"
@@ -2225,7 +2225,7 @@ normalize_listen_options() {
     done
 
     if [[ $has_listen == false ]]; then
-        is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
+        is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --demmsoo-port explicitly."
         ensure_publish_for_port "$SERVER_PORT"
         append_server_args '--listen' "0.0.0.0:$SERVER_PORT"
     fi

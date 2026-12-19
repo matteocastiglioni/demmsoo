@@ -1,13 +1,13 @@
-# locenv tool registry.
+# demmsoo tool registry.
 #
 # Tool definitions live in tools/<name>/definition.sh; build.sh concatenates
 # them behind this file into one sourceable registry, which is installed as
-# ~/.local/bin/.locenv-tools.sh. The dispatcher sources that file and
+# ~/.local/bin/.demmsoo-tools.sh. The dispatcher sources that file and
 # resolves tools with a lookup on these functions instead of per-tool `case`
 # logic.
 #
 # Contract fields (all optional unless noted; set as TOOL_* variables in a
-# locenv_tool_<name> function):
+# demmsoo_tool_<name> function):
 #   TOOL_NAME            Canonical tool name.
 #   TOOL_IMAGE           Docker image (official, pulled on demand).
 #   TOOL_COMMANDS        Array of shim command names served by this
@@ -19,25 +19,25 @@
 #   TOOL_USER            'host' (default) or 'root' inside the container.
 #   TOOL_ENV             Array of KEY=VALUE environment variables.
 #   TOOL_MOUNTS          Array of HOST:CONTAINER[:ro] extra volumes.
-#   TOOL_CACHE_NAME      Cache bucket under ~/.cache/locenv/. Empty = none.
+#   TOOL_CACHE_NAME      Cache bucket under ~/.cache/demmsoo/. Empty = none.
 #   TOOL_CACHE_MOUNT     Container path where the cache bucket is mounted.
 #   TOOL_CACHE_ENV       Environment variables required by the tool image,
 #                        each pointing to the cache path inside the
 #                        container (e.g. npm_config_cache, PIP_CACHE_DIR,
 #                        COMPOSER_HOME: these are the variable names the
-#                        tool itself reads, not locenv conventions).
+#                        tool itself reads, not demmsoo conventions).
 #   TOOL_SERVER_TRIGGER  Argument that triggers server adaptation (e.g. -S).
 #   TOOL_SERVER_ENGINE   Engine used by the trigger: 'endpoint'
 #                        (TRIGGER host:port). Empty = no trigger engine.
 #   TOOL_SERVER_ADAPTERS Adapter names recognized by argument scanning
-#                        (metadata; the specs live in locenv_adapter_spec).
+#                        (metadata; the specs live in demmsoo_adapter_spec).
 #   TOOL_HOOKS           Array of "command=function" pairs. Opt-in hooks run
 #                        before docker run and may modify command_args. This
 #                        is the declared escape hatch for imperative logic
 #                        (the honest exception: detect_package_json_adapter).
 #   TOOL_RUN             Array of Dockerfile RUN instructions. When set, the
 #                        dispatcher builds a derived image on first use
-#                        (locenv/<name>:<digest>) from TOOL_IMAGE plus these
+#                        (demmsoo/<name>:<digest>) from TOOL_IMAGE plus these
 #                        instructions; the digest covers base and RUN lines,
 #                        so the image is rebuilt only when they change.
 #                        Intended for config overrides: it executes arbitrary
@@ -50,10 +50,10 @@
 # shellcheck disable=SC2034
 
 # The tool list is derived from the definitions themselves: every function
-# named `locenv_tool_<name>` is a tool. Adding a tool means adding its
+# named `demmsoo_tool_<name>` is a tool. Adding a tool means adding its
 # directory with its definition, nothing else.
-locenv_registry_tools() {
-    declare -F | sed -n 's/.*declare -f locenv_tool_//p'
+demmsoo_registry_tools() {
+    declare -F | sed -n 's/.*declare -f demmsoo_tool_//p'
 }
 
 # Adapter spec table: maps an adapter name to its host/port flags and default
@@ -61,9 +61,9 @@ locenv_registry_tools() {
 # the engines that consume it stay in the dispatcher.
 #
 # Custom adapters: a configuration file may define
-# `locenv_custom_adapter_spec <name>` with the same contract; it is consulted
+# `demmsoo_custom_adapter_spec <name>` with the same contract; it is consulted
 # first and wins over this table.
-locenv_adapter_spec() {
+demmsoo_adapter_spec() {
     local adapter="$1"
 
     case "$adapter" in

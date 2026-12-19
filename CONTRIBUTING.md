@@ -1,4 +1,4 @@
-# Contributing to LocEnv
+# Contributing to Demmsoo
 
 Thank you for considering a contribution. This document explains how the
 project accepts changes, from a one-line fix to a new tool in the registry.
@@ -7,8 +7,8 @@ project accepts changes, from a one-line fix to a new tool in the registry.
 
 | Contribution | Where |
 |---|---|
-| Report a bug | [GitHub issue](https://github.com/matteocastiglioni/locenv/issues) |
-| Propose a new tool | [GitHub issue](https://github.com/matteocastiglioni/locenv/issues) (see [below](#adding-a-new-tool) for the PR path) |
+| Report a bug | [GitHub issue](https://github.com/matteocastiglioni/demmsoo/issues) |
+| Propose a new tool | [GitHub issue](https://github.com/matteocastiglioni/demmsoo/issues) (see [below](#adding-a-new-tool) for the PR path) |
 | Fix or extend the documentation | Pull request |
 | Fix a bug in the dispatcher or the build | Pull request (an issue first is appreciated for non-trivial bugs) |
 | Add a tool to the curated registry | Pull request (see [Adding a new tool](#adding-a-new-tool)) |
@@ -16,9 +16,9 @@ project accepts changes, from a one-line fix to a new tool in the registry.
 ## Getting started
 
 ```bash
-git clone https://github.com/matteocastiglioni/locenv.git
-cd locenv
-./build.sh          # install locenv from your checkout
+git clone https://github.com/matteocastiglioni/demmsoo.git
+cd demmsoo
+./build.sh          # install demmsoo from your checkout
 ./tests/test_dispatcher.sh
 ```
 
@@ -28,7 +28,7 @@ binary that records its arguments: nothing is pulled or executed for real.
 ## Repository layout
 
 ```
-build.sh              installs (and uninstalls) locenv on this machine
+build.sh              installs (and uninstalls) demmsoo on this machine
 dispatcher.sh         the whole runtime: one script, sourced by every shim
 install.sh            remote one-liner installer (wraps build.sh)
 tests/                test suite (bash tests/test_dispatcher.sh)
@@ -56,7 +56,7 @@ so no central list needs updating.
    ```
 
    Follow the contract documented at the top of `tools/core.sh`: one
-   `locenv_tool_<name>` function per shim command, setting the `TOOL_*`
+   `demmsoo_tool_<name>` function per shim command, setting the `TOOL_*`
    fields. Look at `tools/jq/definition.sh` for the minimal example and
    `tools/node/definition.sh` for a command family sharing one image.
 
@@ -87,7 +87,7 @@ are data and are reviewed quickly; `TOOL_HOOKS` and `TOOL_RUN` execute code
 inside the container and are reviewed more strictly.
 
 If the tool needs a dev-server adapter that is not in the built-in table
-(`locenv_adapter_spec` in `tools/core.sh`), open an issue first: adapters
+(`demmsoo_adapter_spec` in `tools/core.sh`), open an issue first: adapters
 are shared infrastructure and are added by the maintainers, while tools are
 accepted as self-contained PRs.
 
@@ -118,9 +118,9 @@ accepted as self-contained PRs.
   (`tools/setup-linters.sh` downloads the pinned ShellCheck and shfmt
   binaries into `tools/bin/`.)
 - Naming:
-  - `locenv_` prefix for every function exposed to configuration files
-    (`locenv_tool_<name>`, `locenv_override_<command>`,
-    `locenv_register_tool`, ...). The prefix is part of the mechanism: the
+  - `demmsoo_` prefix for every function exposed to configuration files
+    (`demmsoo_tool_<name>`, `demmsoo_override_<command>`,
+    `demmsoo_register_tool`, ...). The prefix is part of the mechanism: the
     dispatcher discovers tools by function name.
   - `TOOL_` prefix for the contract fields set by tool definitions and read
     by the dispatcher (`TOOL_IMAGE`, `TOOL_COMMANDS`, ...).
@@ -134,7 +134,7 @@ Plain, imperative, one line:
 
 ```
 add bun to the curated registry
-fix port publishing for --locenv-port HOST:CONTAINER
+fix port publishing for --demmsoo-port HOST:CONTAINER
 ```
 
 ## Tests

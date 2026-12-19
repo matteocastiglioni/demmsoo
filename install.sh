@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# locenv remote installer.
+# demmsoo remote installer.
 #
 # One-liner (Docker is the only host requirement):
 #
-#   curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash
 #
 # For a prudent two-step install (review the script first, then run it):
 #
-#   curl -fsSL -o /tmp/locenv-install.sh \
-#       https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh \
-#   && bash /tmp/locenv-install.sh
+#   curl -fsSL -o /tmp/demmsoo-install.sh \
+#       https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh \
+#   && bash /tmp/demmsoo-install.sh
 #
 # Options (as arguments or via install.sh | bash -s -- <options>):
 #   --ref REF       Git ref to install (tag, branch or commit). Default: main.
@@ -26,7 +26,7 @@
 
 set -Eeuo pipefail
 
-REPO_SLUG="${LOCENV_REPO_SLUG:-matteocastiglioni/locenv}"
+REPO_SLUG="${DEMMSOO_REPO_SLUG:-matteocastiglioni/demmsoo}"
 DEFAULT_REF="main"
 
 REF=""
@@ -36,13 +36,13 @@ usage() {
     cat <<EOF
 Usage: install.sh [OPTIONS]
 
-Download locenv from https://github.com/$REPO_SLUG and install it.
+Download demmsoo from https://github.com/$REPO_SLUG and install it.
 Docker is the only requirement: the tools themselves run in containers.
 
 Options:
   --ref REF       Install a specific Git ref (tag, branch or commit).
                   Default: $DEFAULT_REF.
-  --uninstall     Remove locenv instead of installing it.
+  --uninstall     Remove demmsoo instead of installing it.
   --images        With --uninstall: also delete the tool images.
   --config        With --uninstall: also delete the saved settings.
   --force         Reinstall without asking for confirmation.
@@ -96,10 +96,10 @@ fetch_url() {
     elif command -v wget >/dev/null 2>&1; then
         wget -qO "$destination" "$url"
     else
-        printf 'Error: curl or wget is required to download locenv.\n' >&2
+        printf 'Error: curl or wget is required to download demmsoo.\n' >&2
         printf 'Install curl or wget, or clone the repository manually:\n' >&2
         printf '  git clone https://github.com/%s\n' "$REPO_SLUG" >&2
-        printf '  cd locenv && ./build.sh\n' >&2
+        printf '  cd demmsoo && ./build.sh\n' >&2
         exit 1
     fi
 }
@@ -118,9 +118,9 @@ fi
 temporary_directory="$(mktemp -d)"
 trap 'rm -rf "$temporary_directory"' EXIT
 
-printf 'Downloading locenv (%s@%s)...\n' "$REPO_SLUG" "$REF"
+printf 'Downloading demmsoo (%s@%s)...\n' "$REPO_SLUG" "$REF"
 
-archive="$temporary_directory/locenv.tar.gz"
+archive="$temporary_directory/demmsoo.tar.gz"
 fetch_url "https://codeload.github.com/$REPO_SLUG/tar.gz/$REF" "$archive"
 
 mkdir -p "$temporary_directory/src"
@@ -132,7 +132,7 @@ bash ./build.sh "${PASS_ARGS[@]}"
 
 if [[ ${#PASS_ARGS[@]} -eq 0 ]]; then
     printf '\nDone. Open a new terminal or reload your shell configuration, then\ninstall the tools you need:\n'
-    printf '  locenv add php node\n'
+    printf '  demmsoo add php node\n'
     printf 'Explore more tools with:\n'
-    printf '  locenv search <term>\n'
+    printf '  demmsoo search <term>\n'
 fi

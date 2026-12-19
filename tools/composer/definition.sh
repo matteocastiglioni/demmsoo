@@ -4,7 +4,7 @@
 # combined registry: ShellCheck cannot see the cross-file usage.
 # shellcheck shell=bash disable=SC2034
 
-locenv_tool_composer() {
+demmsoo_tool_composer() {
     TOOL_NAME='composer'
     TOOL_IMAGE='composer:2'
     TOOL_COMMANDS=(composer)

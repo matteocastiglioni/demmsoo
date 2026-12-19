@@ -1,17 +1,17 @@
-# LocEnv
+# Demmsoo
 
 **Run PHP, Node.js, Composer, Python and more — without installing them on your machine.**
 
-LocEnv turns official Docker images into local commands: `php`, `node`, `npm`, `npx`, `composer` and every other tool in its registry behave exactly like native executables. No host installation, no version managers, no environment conflicts.
+Demmsoo turns official Docker images into local commands: `php`, `node`, `npm`, `npx`, `composer` and every other tool in its registry behave exactly like native executables. No host installation, no version managers, no environment conflicts.
 
 [![Docker](https://img.shields.io/badge/docker-required-blue?logo=docker)](https://docs.docker.com/get-docker/)
 [![Bash](https://img.shields.io/badge/bash-only-green?logo=gnu-bash)](https://www.gnu.org/software/bash/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey)](#requirements)
-[![CI](https://github.com/matteocastiglioni/locenv/actions/workflows/ci.yml/badge.svg)](https://github.com/matteocastiglioni/locenv/actions/workflows/ci.yml)
+[![CI](https://github.com/matteocastiglioni/demmsoo/actions/workflows/ci.yml/badge.svg)](https://github.com/matteocastiglioni/demmsoo/actions/workflows/ci.yml)
 
 ## Contents
 
-- [Why LocEnv?](#why-locenv)
+- [Why Demmsoo?](#why-demmsoo)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
 - [Requirements](#requirements)
@@ -19,8 +19,8 @@ LocEnv turns official Docker images into local commands: `php`, `node`, `npm`, `
 - [Uninstallation](#uninstallation)
 - [Configuration](#configuration)
   - [Global configuration](#global-configuration)
-  - [Project manifest (.locenv.ini)](#project-manifest-locenvini)
-  - [Project configuration (.locenv.sh)](#project-configuration-locenvsh)
+  - [Project manifest (.demmsoo.ini)](#project-manifest-demmsooini)
+  - [Project configuration (.demmsoo.sh)](#project-configuration-demmsoosh)
   - [Overridable fields](#overridable-fields)
 - [Usage](#usage)
 - [Shim options](#shim-options)
@@ -35,7 +35,7 @@ LocEnv turns official Docker images into local commands: `php`, `node`, `npm`, `
 - [Contributing](#contributing)
 - [Optional setup scripts](#optional-setup-scripts)
 
-## Why LocEnv?
+## Why Demmsoo?
 
 - **Nothing to install on the host.** Every tool runs inside a Docker container. Your system stays clean, and you can pin versions per project or globally.
 - **Zero reconfiguration.** The commands are thin shims placed in `~/.local/bin`, so every tool that looks for `php` or `node` in the `PATH` — IDEs, editors, scripts, CI hooks — finds them and works as if the executables were installed natively. No need to reconfigure VS Code, PhpStorm, or your shell profiles.
@@ -53,29 +53,29 @@ flowchart LR
     A["php --version"] --> B["shim"] --> C["docker run php:8.4-alpine"]
 ```
 
-You only use the tool commands and the `locenv` command; the Docker logic
+You only use the tool commands and the `demmsoo` command; the Docker logic
 lives in an internal component that is never called directly.
 
 ## Quick start
 
-Docker is the only requirement. Install locenv with a single command:
+Docker is the only requirement. Install demmsoo with a single command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash
 ```
 
 Then open a new terminal (or reload your shell configuration) and add the
 tools you need:
 
 ```bash
-locenv add php node composer
+demmsoo add php node composer
 php --version
 node --version
 composer --version
 
 # Search for other tools available on Docker Hub
-locenv search jq
-locenv add jq
+demmsoo search jq
+demmsoo add jq
 jq --version
 ```
 
@@ -93,19 +93,19 @@ The project is designed primarily for Linux. The shims use Bash and may also wor
 
 ## Installation
 
-The remote installer downloads locenv and installs it in one step. Docker is
+The remote installer downloads demmsoo and installs it in one step. Docker is
 the only requirement:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash
 ```
 
 If you prefer to review the script before running it:
 
 ```bash
-curl -fsSL -o /tmp/locenv-install.sh \
-    https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh \
-&& bash /tmp/locenv-install.sh
+curl -fsSL -o /tmp/demmsoo-install.sh \
+    https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh \
+&& bash /tmp/demmsoo-install.sh
 ```
 
 The installer supports pinning a version (`--ref v1.0`) and reinstalling
@@ -116,11 +116,11 @@ Alternatively, clone the repository and install from source:
 1. Clone the repository and enter the directory:
 
 ```bash
-git clone https://github.com/matteocastiglioni/locenv.git
-cd locenv
+git clone https://github.com/matteocastiglioni/demmsoo.git
+cd demmsoo
 ```
 
-2. Install LocEnv:
+2. Install Demmsoo:
 
 ```bash
 ./build.sh
@@ -134,13 +134,13 @@ For a non-interactive reinstallation:
 
 The script:
 
-- installs the `locenv` command in `~/.local/bin`;
+- installs the `demmsoo` command in `~/.local/bin`;
 - adds `~/.local/bin` to the beginning of the `PATH` in your shell
   configuration;
 - installs nothing else on your machine: no PHP, Node.js or Composer, no
   tool commands, no Docker images.
 
-You decide which tools to install, one at a time, with `locenv add`; the
+You decide which tools to install, one at a time, with `demmsoo add`; the
 official image of each tool is downloaded automatically on first use.
 
 After installation, open a new shell or source the configuration file indicated by the script, for example:
@@ -155,7 +155,7 @@ If you installed with the one-liner, uninstall the same way (the installer
 downloads the uninstall script for you):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/locenv/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh \
     | bash -s -- --uninstall
 ```
 
@@ -165,92 +165,92 @@ If you installed from source, run:
 ./build.sh --uninstall
 ```
 
-Both remove everything locenv installed:
+Both remove everything demmsoo installed:
 
-- the `locenv` command and its internal files in `~/.local/bin`;
-- every command added with `locenv add` (files that were not installed by
-  locenv are never touched);
+- the `demmsoo` command and its internal files in `~/.local/bin`;
+- every command added with `demmsoo add` (files that were not installed by
+  demmsoo are never touched);
 - the `PATH` entry added to your shell configuration;
-- caches and trust data under `~/.cache/locenv`;
-- the images built for customized tools (`locenv/*`).
+- caches and trust data under `~/.cache/demmsoo`;
+- the images built for customized tools (`demmsoo/*`).
 
 Optional flags (the same for both):
 
 ```bash
 --uninstall --dry-run   # show what would be removed
 --uninstall --images    # also remove the base tool images
---uninstall --config    # also remove ~/.config/locenv
+--uninstall --config    # also remove ~/.config/demmsoo
 --uninstall --force     # no confirmation prompt
 ```
 
-Project files (`.locenv.ini`, `.locenv.sh`, `.locenv.lock`) are never touched.
+Project files (`.demmsoo.ini`, `.demmsoo.sh`, `.demmsoo.lock`) are never touched.
 
 ## Configuration
 
-locenv is configured with plain files. All of them are optional: without any
+demmsoo is configured with plain files. All of them are optional: without any
 configuration every tool uses its default registry definition.
 
 | File | Scope | Trust |
 |---|---|---|
-| `~/.config/locenv/config.sh` | global: every project of this user | always trusted (user-owned) |
-| `.locenv.ini` (project directory or any parent) | single project, declarative | none needed: data, never executed |
-| `.locenv.sh` (project directory or any parent) | single project, executable | not trusted by default: approve with `locenv allow` |
-| `.locenv.lock` (next to the project files) | single project, images only | none needed: generated data, never executed |
+| `~/.config/demmsoo/config.sh` | global: every project of this user | always trusted (user-owned) |
+| `.demmsoo.ini` (project directory or any parent) | single project, declarative | none needed: data, never executed |
+| `.demmsoo.sh` (project directory or any parent) | single project, executable | not trusted by default: approve with `demmsoo allow` |
+| `.demmsoo.lock` (next to the project files) | single project, images only | none needed: generated data, never executed |
 
 Resolution order, from lower to higher priority:
 
 1. registry definition (built-in tools);
-2. global overrides (`~/.config/locenv/config.sh`);
-3. project manifest (`.locenv.ini`);
-4. project overrides (`.locenv.sh`, after `locenv allow`);
-5. lockfile pins (`.locenv.lock`, image only, wins over everything).
+2. global overrides (`~/.config/demmsoo/config.sh`);
+3. project manifest (`.demmsoo.ini`);
+4. project overrides (`.demmsoo.sh`, after `demmsoo allow`);
+5. lockfile pins (`.demmsoo.lock`, image only, wins over everything).
 
 The split mirrors Composer and npm: the common case (pin images, set env
 variables, register tools) is **data** that can be committed and used in CI
 without any approval; only executable code needs the trust mechanism.
 
-`locenv config [COMMAND]` shows which files were found, their trust state and
+`demmsoo config [COMMAND]` shows which files were found, their trust state and
 how a command is resolved:
 
 ```bash
-locenv config            # configuration files and trust state
-locenv config php        # also the resolved image and customizations
+demmsoo config            # configuration files and trust state
+demmsoo config php        # also the resolved image and customizations
 ```
 
 ### Global configuration
 
-Create `~/.config/locenv/config.sh` to customize tools for the whole system.
-The file is plain shell code, sourced by locenv on every run.
+Create `~/.config/demmsoo/config.sh` to customize tools for the whole system.
+The file is plain shell code, sourced by demmsoo on every run.
 
-Each tool can be overridden with a function named `locenv_override_<command>`,
+Each tool can be overridden with a function named `demmsoo_override_<command>`,
 which runs after the registry definition and may change any `TOOL_*` field
 (see [Overridable fields](#overridable-fields)):
 
 ```bash
-# ~/.config/locenv/config.sh
+# ~/.config/demmsoo/config.sh
 
 # Pin the PHP version system-wide and restore the production php.ini
 # (the official image ships the development one). TOOL_RUN builds the
-# derived image locenv/php:<digest> on first use.
-locenv_override_php() {
+# derived image demmsoo/php:<digest> on first use.
+demmsoo_override_php() {
     TOOL_IMAGE='php:8.3-alpine'
     TOOL_RUN=('mv "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"')
 }
 
 # Add git to the Node image.
-locenv_override_node() {
+demmsoo_override_node() {
     TOOL_RUN=('apk add --no-cache git')
 }
 ```
 
-### Project manifest (.locenv.ini)
+### Project manifest (.demmsoo.ini)
 
 The manifest is the declarative, trust-free way to configure a project. It is
 an INI-like file, **parsed as data and never executed**, so it is safe to
 commit and to use in CI without any approval:
 
 ```ini
-# .locenv.ini
+# .demmsoo.ini
 
 # Pin the Python version for this project.
 [python]
@@ -287,26 +287,26 @@ Supported keys per tool section: `image`, `container_command`, `entrypoint`,
 section supports `tools`.
 
 Hooks, custom tools with hooks, and `TOOL_RUN` build instructions are
-**code**, not data: they belong to `.locenv.sh` (see below). If you find
+**code**, not data: they belong to `.demmsoo.sh` (see below). If you find
 yourself needing them, that is the signal to switch files.
 
-### Project configuration (.locenv.sh)
+### Project configuration (.demmsoo.sh)
 
 When the manifest is not enough — hooks, custom tool definitions, build-time
 customizations — a project can use an executable configuration file named
-`.locenv.sh`, searched from the current directory upward. The file is plain
-shell code, read by locenv whenever a command runs, and uses the same
+`.demmsoo.sh`, searched from the current directory upward. The file is plain
+shell code, read by demmsoo whenever a command runs, and uses the same
 override functions as the global config:
 
 ```bash
-# .locenv.sh
-locenv_override_python() {
+# .demmsoo.sh
+demmsoo_override_python() {
     TOOL_IMAGE='python:3.11-alpine'   # pin the Python version for this project
 }
 
 # Register an extra tool not present in the registry: define it with a
-# locenv_tool_<name> function, then declare it.
-locenv_tool_helm() {
+# demmsoo_tool_<name> function, then declare it.
+demmsoo_tool_helm() {
     TOOL_NAME='helm'
     TOOL_IMAGE='alpine/helm:3.14'
     TOOL_COMMANDS=(helm)
@@ -323,18 +323,18 @@ locenv_tool_helm() {
     TOOL_SERVER_ADAPTERS=()
     TOOL_HOOKS=()
 }
-locenv_register_tool helm
+demmsoo_register_tool helm
 ```
 
-A project tool appears in `locenv list --all` marked with `(project)` and its
-shims are installed with `locenv add helm` like any other tool.
+A project tool appears in `demmsoo list --all` marked with `(project)` and its
+shims are installed with `demmsoo add helm` like any other tool.
 
-Note the order: until `.locenv.sh` is approved, its tools are not registered,
-so `locenv allow` must come before `locenv add helm`:
+Note the order: until `.demmsoo.sh` is approved, its tools are not registered,
+so `demmsoo allow` must come before `demmsoo add helm`:
 
 ```bash
-locenv allow          # approve .locenv.sh (first time, or after every edit)
-locenv add helm
+demmsoo allow          # approve .demmsoo.sh (first time, or after every edit)
+demmsoo add helm
 helm version
 ```
 
@@ -346,7 +346,7 @@ configuration file, receives the command arguments and may modify the
 `command_args` array in place:
 
 ```bash
-# .locenv.sh
+# .demmsoo.sh
 # Always run composer install/update without interaction.
 composer_no_interaction() {
     case "${command_args[0]:-}" in
@@ -359,7 +359,7 @@ composer_no_interaction() {
     esac
 }
 
-locenv_override_composer() {
+demmsoo_override_composer() {
     TOOL_HOOKS=(composer=composer_no_interaction)
 }
 ```
@@ -376,21 +376,21 @@ the configuration file:
 
 1. a **hook** that recognizes the server in the arguments and sets the
    `ADAPTER` variable to a name of your choice;
-2. a **`locenv_custom_adapter_spec <name>` function** that declares the
+2. a **`demmsoo_custom_adapter_spec <name>` function** that declares the
    host/port flags of that server, with the same contract as the built-in
    table: it sets `ADAPTER_HOST_LONG`, `ADAPTER_HOST_SHORT`,
    `ADAPTER_PORT_LONG`, `ADAPTER_PORT_SHORT` and `ADAPTER_SERVER_PORT`, and
    returns non-zero for names it does not handle.
 
 ```bash
-# .locenv.sh
+# .demmsoo.sh
 # Recognize `myserver serve` and treat it as a dev server.
 detect_myserver() {
     ADAPTER=''
     [[ "${command_args[0]:-}" == serve ]] && ADAPTER='myserver'
 }
 
-locenv_custom_adapter_spec() {
+demmsoo_custom_adapter_spec() {
     case "$1" in
         myserver)
             ADAPTER_HOST_LONG='--host'; ADAPTER_HOST_SHORT=''
@@ -401,7 +401,7 @@ locenv_custom_adapter_spec() {
     esac
 }
 
-locenv_override_myserver() {
+demmsoo_override_myserver() {
     TOOL_HOOKS=(myserver=detect_myserver)
 }
 ```
@@ -413,48 +413,48 @@ can also change the flags or the default port of a known framework.
 
 #### Trust model
 
-`.locenv.sh` is executable code that comes with the repository, so it is
+`.demmsoo.sh` is executable code that comes with the repository, so it is
 **not trusted by default** (direnv-style approval). Until it is approved,
-locenv prints a warning and ignores it:
+demmsoo prints a warning and ignores it:
 
 ```bash
-locenv allow          # approve the project config found from the current directory
-locenv deny           # revoke the approval
+demmsoo allow          # approve the project config found from the current directory
+demmsoo deny           # revoke the approval
 ```
 
 The approval stores the SHA-256 digest of the file content. Any later edit
-changes the digest and requires a new `locenv allow`. The manifest and the
+changes the digest and requires a new `demmsoo allow`. The manifest and the
 lockfile are not affected: they are data and never executed.
 
 #### Lockfile
 
-`locenv lock` writes `.locenv.lock` next to the project files and pins the
+`demmsoo lock` writes `.demmsoo.lock` next to the project files and pins the
 image of every tool (or of the listed tools only) using the local image ID
 when the image is already present:
 
 ```bash
-locenv lock           # pin all tools
-locenv lock python    # pin a single tool
+demmsoo lock           # pin all tools
+demmsoo lock python    # pin a single tool
 ```
 
 The lockfile is data in the same INI-like format as the manifest and wins
-over the image settings of `.locenv.ini`, `.locenv.sh` and the global config,
+over the image settings of `.demmsoo.ini`, `.demmsoo.sh` and the global config,
 so a locked project always runs the pinned images:
 
 ```ini
-# .locenv.lock (generated)
+# .demmsoo.lock (generated)
 [python]
 image = sha256:0c5b4d7d1f1e...
 ```
 
-The lockfile is regenerated by `locenv lock`. It is parsed as data, so it
+The lockfile is regenerated by `demmsoo lock`. It is parsed as data, so it
 needs no approval and can be committed for reproducible CI runs. It pins
 images only: `TOOL_RUN` customizations are not recorded, so a locked project
 still rebuilds its derived images from the current definitions.
 
 ### Overridable fields
 
-Every `locenv_override_<command>` function and every `locenv_tool_<name>`
+Every `demmsoo_override_<command>` function and every `demmsoo_tool_<name>`
 definition sets the fields below. All of them are optional unless noted; the
 registry provides the defaults.
 
@@ -468,19 +468,19 @@ registry provides the defaults.
 | `TOOL_USER` | `host` (default) or `root` inside the container. |
 | `TOOL_ENV` | Array of `KEY=VALUE` environment variables. |
 | `TOOL_MOUNTS` | Array of `HOST:CONTAINER[:ro]` extra volumes. |
-| `TOOL_CACHE_NAME` | Cache bucket under `~/.cache/locenv/`. Empty = none. |
+| `TOOL_CACHE_NAME` | Cache bucket under `~/.cache/demmsoo/`. Empty = none. |
 | `TOOL_CACHE_MOUNT` | Container path where the cache bucket is mounted. |
-| `TOOL_CACHE_ENV` | Environment variables required by the tool image, each pointing to the cache path inside the container (e.g. `npm_config_cache`, `PIP_CACHE_DIR`: these are the variable names the tool itself reads, not locenv conventions). |
+| `TOOL_CACHE_ENV` | Environment variables required by the tool image, each pointing to the cache path inside the container (e.g. `npm_config_cache`, `PIP_CACHE_DIR`: these are the variable names the tool itself reads, not demmsoo conventions). |
 | `TOOL_SERVER_TRIGGER` | Argument that triggers server adaptation (e.g. `-S`). |
 | `TOOL_SERVER_ENGINE` | Engine used by the trigger: `endpoint` (TRIGGER host:port). Empty = no trigger engine. |
 | `TOOL_SERVER_ADAPTERS` | Adapter names recognized by argument scanning (metadata; the specs live in the adapter tables, see [Custom server adapters](#custom-server-adapters)). |
 | `TOOL_HOOKS` | Array of `command=function` pairs: opt-in hooks that run before `docker run` and may modify the arguments. The function must be defined in the same configuration file (see [Hooks](#hooks)). |
-| `TOOL_RUN` | Array of Dockerfile `RUN` instructions. When set, locenv builds a derived image (`locenv/<name>:<digest>`) from `TOOL_IMAGE` plus these instructions on first use; the digest covers the base image and the instructions, so the image is rebuilt only when they change. |
+| `TOOL_RUN` | Array of Dockerfile `RUN` instructions. When set, demmsoo builds a derived image (`demmsoo/<name>:<digest>`) from `TOOL_IMAGE` plus these instructions on first use; the digest covers the base image and the instructions, so the image is rebuilt only when they change. |
 
 Notes on `TOOL_RUN`:
 
 - the derived image is built on the first execution and reused afterwards;
-- `locenv config <command>` shows the base image and the applied customizations;
+- `demmsoo config <command>` shows the base image and the applied customizations;
 - `TOOL_RUN` executes arbitrary build-time code inside the container: use it
   only in configurations you trust (see [Security](#security-and-limitations)).
 
@@ -507,29 +507,29 @@ node -e 'console.log(process.argv[1])' 'value with spaces'
 
 The shims support:
 
-- `--locenv-root` or `--ler`: runs the process in the container as root;
-- `--locenv-port PORT`: publishes the same host/container port;
-- `--locenv-port HOST_PORT:CONTAINER_PORT`: publishes different ports;
-- `--locenv-help` or `--leh`: shows the shim options;
+- `--demmsoo-root` or `--ler`: runs the process in the container as root;
+- `--demmsoo-port PORT`: publishes the same host/container port;
+- `--demmsoo-port HOST_PORT:CONTAINER_PORT`: publishes different ports;
+- `--demmsoo-help` or `--leh`: shows the shim options;
 - `--`: ends the parsing of the shim options and is passed to the real command.
 
 `--help` and `-h` are not intercepted by the shim and are passed to the
-real command. To display the shim help use `--locenv-help` or
+real command. To display the shim help use `--demmsoo-help` or
 `--leh`:
 
 ```bash
 php --help
 node -h
-php --locenv-help
+php --demmsoo-help
 node --leh
 ```
 
 Shim options must be given immediately after the command name:
 
 ```bash
-node --locenv-port 3000 server.js
-npm --locenv-port 5173 run dev
-php --locenv-root -S 127.0.0.1:8000
+node --demmsoo-port 3000 server.js
+npm --demmsoo-port 5173 run dev
+php --demmsoo-root -S 127.0.0.1:8000
 php --ler --lep 8000 -S 127.0.0.1:8000
 node --lep 3000 --lep 9229 server.js
 ```
@@ -541,13 +541,13 @@ cannot be inserted after that point.
 Examples:
 
 ```bash
-php --locenv-port 8000 -S 127.0.0.1:8000
-node --locenv-port 3000 server.js --locenv-port 1234
+php --demmsoo-port 8000 -S 127.0.0.1:8000
+node --demmsoo-port 3000 server.js --demmsoo-port 1234
 npm --lep 5173 run dev
-composer --locenv-root install
+composer --demmsoo-root install
 ```
 
-The `locenv` command is the only supported entry point: the other internal
+The `demmsoo` command is the only supported entry point: the other internal
 files in `~/.local/bin` are not meant to be used directly.
 
 Interactive mode is automatically detected when stdin and stdout
@@ -557,9 +557,9 @@ forcing a TTY.
 Examples:
 
 ```bash
-php --locenv-port 8000 -S 0.0.0.0:8000
-npm --locenv-root install
-npx --locenv-port 5173 vite --host 127.0.0.1 --port 5173
+php --demmsoo-port 8000 -S 0.0.0.0:8000
+npm --demmsoo-root install
+npx --demmsoo-port 5173 vite --host 127.0.0.1 --port 5173
 node --version
 ```
 
@@ -587,7 +587,7 @@ Supported, among others:
 - Wrangler;
 - `serve`, `http-server` and `browser-sync`.
 
-Examples that do not require explicit `--locenv-port`:
+Examples that do not require explicit `--demmsoo-port`:
 
 ```bash
 php -S 127.0.0.1:8000
@@ -602,7 +602,7 @@ conservative: if the command or framework is not recognized, use the explicit
 fallback with the shim options immediately after the command:
 
 ```bash
-node --locenv-port 3000 server.js
+node --demmsoo-port 3000 server.js
 npm --lep 5173 run dev
 ```
 
@@ -614,14 +614,14 @@ Shim options must always be inserted before the first argument of the real
 command, for example:
 
 ```bash
-npx --locenv-port 5173 vite --host 127.0.0.1 --port 5173
+npx --demmsoo-port 5173 vite --host 127.0.0.1 --port 5173
 ```
 
 ## Registry tools
 
 Every tool lives in the registry: the built-in ones (`php`, `node`, `npm`,
 `npx`, `composer`) are suggested by the quick start, the others are listed
-below. Nothing is installed during setup: use `locenv add` to add a tool only
+below. Nothing is installed during setup: use `demmsoo add` to add a tool only
 when you need it.
 
 | Tool | Image | Commands |
@@ -629,55 +629,55 @@ when you need it.
 | jq | ghcr.io/jqlang/jq:1.7.1 | jq |
 | python | python:3.12-alpine | python, python3 |
 
-`locenv list` shows the tools whose shims are installed, with their image and
+`demmsoo list` shows the tools whose shims are installed, with their image and
 commands. Add `--all` to see every registered tool, including the ones that
 are not installed yet:
 
 ```bash
-locenv list          # installed tools only
-locenv list --all    # the whole registry
+demmsoo list          # installed tools only
+demmsoo list --all    # the whole registry
 ```
 
-`locenv add` installs the shims for one or more tools. It refuses to overwrite
-an existing file that is not a locenv shim:
+`demmsoo add` installs the shims for one or more tools. It refuses to overwrite
+an existing file that is not a demmsoo shim:
 
 ```bash
-locenv add jq python
+demmsoo add jq python
 jq --version
 python --version
 ```
 
-### Custom tools (`locenv add NAME:IMAGE_TAG`)
+### Custom tools (`demmsoo add NAME:IMAGE_TAG`)
 
 You are not limited to the registry. The same command can define a tool from
 any image, without any configuration file to edit:
 
 ```bash
-locenv add team/helmctl:1.2.3
+demmsoo add team/helmctl:1.2.3
 helmctl --version
 ```
 
 The command name is the last segment of the image reference (without tag:
 `team/helmctl:1.2.3` defines `helmctl`). The definition is saved as data in
-`~/.config/locenv/custom-tools.ini`, in the same INI format as the lockfile,
+`~/.config/demmsoo/custom-tools.ini`, in the same INI format as the lockfile,
 so it survives across shells and projects. The definition is data, never
 code: no hooks, no build-time instructions — for those, use the project
 configuration.
 
 Rules of the short form:
 
-- a **tag is mandatory** (`locenv add deno` is an error), so the image is
+- a **tag is mandatory** (`demmsoo add deno` is an error), so the image is
   never floating;
 - digests (`image@sha256:...`) and registry hosts with a port are not
   expressible in the short form: use the explicit form below;
 - nothing is pulled until the command is used for the first time.
 
-### Pinning an image (`locenv add NAME --image IMAGE`)
+### Pinning an image (`demmsoo add NAME --image IMAGE`)
 
 An already registered tool can be pinned to a specific image:
 
 ```bash
-locenv add python --image python:3.11-alpine
+demmsoo add python --image python:3.11-alpine
 ```
 
 The pin has the same reach as the custom definition: every project of the
@@ -685,10 +685,10 @@ user, until a project manifest or lockfile overrides it. Pinning again
 replaces the previous definition instead of duplicating it.
 
 Both forms install the shims immediately; the definition can be adjusted
-afterwards by editing `~/.config/locenv/custom-tools.ini` (fields:
+afterwards by editing `~/.config/demmsoo/custom-tools.ini` (fields:
 `image`, `container_command`, `commands[]`, `entrypoint`, `user`, `env[]`,
 `mounts[]`, `cache_name`, `cache_mount`, `cache_env[]`, `server_trigger`,
-`server_engine`, `server_adapters[]`). `locenv remove NAME` deletes the
+`server_engine`, `server_adapters[]`). `demmsoo remove NAME` deletes the
 definition together with the shims, so the tool stops being registered.
 
 ### Requesting a new tool
@@ -700,12 +700,12 @@ tool at a time.
 If a tool you need is missing, you have two options:
 
 - **right now**: install it as a custom tool with
-  `locenv add NAME:IMAGE_TAG` (see above), or define it yourself in the
+  `demmsoo add NAME:IMAGE_TAG` (see above), or define it yourself in the
   project manifest or configuration (see
-  [Project manifest](#project-manifest-locenvini) and
-  [Project configuration](#project-configuration-locenvsh));
+  [Project manifest](#project-manifest-demmsooini) and
+  [Project configuration](#project-configuration-demmsoosh));
 - **for everyone**: open an issue on
-  [GitHub](https://github.com/matteocastiglioni/locenv/issues) asking to add
+  [GitHub](https://github.com/matteocastiglioni/demmsoo/issues) asking to add
   it to the registry. Include the tool name, the Docker image you use and the
   command it provides. Tools that fit best are official images of generic
   development tools. If you want to write the tool definition yourself, a
@@ -714,11 +714,11 @@ If a tool you need is missing, you have two options:
 
 ### Running one-off commands
 
-`locenv run` executes an occasional command in an arbitrary image without
+`demmsoo run` executes an occasional command in an arbitrary image without
 installing a permanent shim:
 
 ```bash
-locenv run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
+demmsoo run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
 ```
 
 Options:
@@ -734,26 +734,26 @@ Everything after `--` is passed to the container verbatim, like the shim
 commands do with their own arguments:
 
 ```bash
-locenv run --image golang:1.22-alpine \
+demmsoo run --image golang:1.22-alpine \
     --env GOFLAGS=-mod=mod \
     --mount "$PWD:/src:ro" \
     -- go version
 ```
 
-The full option list is also available with `locenv run --help`.
+The full option list is also available with `demmsoo run --help`.
 
 ### Removing a tool
 
-`locenv remove` removes the shims, the derived images, the base image and the
+`demmsoo remove` removes the shims, the derived images, the base image and the
 cache bucket of one or more installed tools — useful to clean up a tool that
 was installed only for testing. Shared resources are kept while any remaining
-tool uses them, and project files (`.locenv.ini`, `.locenv.sh`, `.locenv.lock`) are never
+tool uses them, and project files (`.demmsoo.ini`, `.demmsoo.sh`, `.demmsoo.lock`) are never
 touched:
 
 ```bash
-locenv remove php --dry-run   # show what would be removed
-locenv remove php             # remove shims, images and cache of php
-locenv remove --all           # clean up every registered tool
+demmsoo remove php --dry-run   # show what would be removed
+demmsoo remove php             # remove shims, images and cache of php
+demmsoo remove --all           # clean up every registered tool
 ```
 
 ## Cache
@@ -761,9 +761,9 @@ locenv remove --all           # clean up every registered tool
 Caches are kept on the host under:
 
 ```text
-~/.cache/locenv/node
-~/.cache/locenv/composer
-~/.cache/locenv/pip
+~/.cache/demmsoo/node
+~/.cache/demmsoo/composer
+~/.cache/demmsoo/pip
 ```
 
 This avoids re-downloading npm and Composer packages every time, without putting caches or configurations in the mounted project.
@@ -771,12 +771,12 @@ This avoids re-downloading npm and Composer packages every time, without putting
 ## Security and limitations
 
 - Docker must already be installed and the daemon must be started.
-- `--locenv-root` can create files owned by root in the project: use it only when necessary.
+- `--demmsoo-root` can create files owned by root in the project: use it only when necessary.
 - The container has write access to the current directory because it must be able to create `node_modules`, `vendor` and other development artifacts.
-- `locenv run --mount` can mount any host path into the container, including system directories: mounting `/` or `/etc` gives the container broad access to the host. locenv prints a warning for system paths, but the mount is allowed because it is a legitimate advanced use.
+- `demmsoo run --mount` can mount any host path into the container, including system directories: mounting `/` or `/etc` gives the container broad access to the host. demmsoo prints a warning for system paths, but the mount is allowed because it is a legitimate advanced use.
 - The images use official tags from the Docker registry; for fully reproducible environments use pinned versions and digests via the project manifest and the lockfile.
-- The approval of `.locenv.sh` is stored under `~/.cache/locenv/trusted`, like any per-user tool of this kind (direnv, asdf): it protects against *accidentally* running a config that was not reviewed, not against a malicious process already running in your user session.
-- `locenv allow` approves the config of the directory passed as argument: run it only on projects you have reviewed.
+- The approval of `.demmsoo.sh` is stored under `~/.cache/demmsoo/trusted`, like any per-user tool of this kind (direnv, asdf): it protects against *accidentally* running a config that was not reviewed, not against a malicious process already running in your user session.
+- `demmsoo allow` approves the config of the directory passed as argument: run it only on projects you have reviewed.
 
 ## Verification
 
@@ -797,7 +797,7 @@ real executables are resolved exclusively inside the containers.
 ## Contributing
 
 Bug reports and tool requests go to the
-[issue tracker](https://github.com/matteocastiglioni/locenv/issues); code and
+[issue tracker](https://github.com/matteocastiglioni/demmsoo/issues); code and
 documentation changes go through pull requests. New registry tools are
 accepted as self-contained pull requests: a tool PR only adds a
 `tools/<name>/` directory, nothing else. See
@@ -808,5 +808,5 @@ and the test workflow.
 
 The repository also contains helper scripts to set up a Python virtual
 environment, the CUDA toolkit and Ollama on the host. They are independent
-of locenv and are not installed by it: run them manually only if you need
+of demmsoo and are not installed by it: run them manually only if you need
 them.

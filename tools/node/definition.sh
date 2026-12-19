@@ -2,8 +2,8 @@
 #
 # The three commands share one image, one npm cache bucket and the dev-server
 # adapter engine, so they live in a single directory. Each command is a
-# distinct tool definition (one locenv_tool_<name> function per command) so
-# that hooks and per-command overrides (.locenv.ini sections, lockfile pins)
+# distinct tool definition (one demmsoo_tool_<name> function per command) so
+# that hooks and per-command overrides (.demmsoo.ini sections, lockfile pins)
 # keep working.
 
 # The TOOL_* variables are read by the dispatcher when it sources the
@@ -11,7 +11,7 @@
 # shellcheck shell=bash disable=SC2034
 
 # Shared fields for the node family (node, npm, npx).
-locenv_node_family() {
+demmsoo_node_family() {
     TOOL_IMAGE='node:22-alpine'
     TOOL_ENTRYPOINT=''
     TOOL_USER='host'
@@ -30,8 +30,8 @@ locenv_node_family() {
     TOOL_HOOKS=()
 }
 
-locenv_tool_node() {
-    locenv_node_family
+demmsoo_tool_node() {
+    demmsoo_node_family
     TOOL_NAME='node'
     TOOL_COMMANDS=(node)
     TOOL_CONTAINER_COMMAND='node'
@@ -41,16 +41,16 @@ locenv_tool_node() {
     TOOL_HOOKS=(node=detect_adapter_in_args)
 }
 
-locenv_tool_npm() {
-    locenv_node_family
+demmsoo_tool_npm() {
+    demmsoo_node_family
     TOOL_NAME='npm'
     TOOL_COMMANDS=(npm)
     TOOL_CONTAINER_COMMAND='npm'
     TOOL_HOOKS=(npm=detect_package_json_adapter)
 }
 
-locenv_tool_npx() {
-    locenv_node_family
+demmsoo_tool_npx() {
+    demmsoo_node_family
     TOOL_NAME='npx'
     TOOL_COMMANDS=(npx)
     TOOL_CONTAINER_COMMAND='npx'

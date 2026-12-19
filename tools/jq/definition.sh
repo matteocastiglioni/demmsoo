@@ -4,7 +4,7 @@
 # combined registry: ShellCheck cannot see the cross-file usage.
 # shellcheck shell=bash disable=SC2034
 
-locenv_tool_jq() {
+demmsoo_tool_jq() {
     TOOL_NAME='jq'
     TOOL_IMAGE='ghcr.io/jqlang/jq:1.7.1'
     TOOL_COMMANDS=(jq)

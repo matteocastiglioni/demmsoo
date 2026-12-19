@@ -4,7 +4,7 @@
 # combined registry: ShellCheck cannot see the cross-file usage.
 # shellcheck shell=bash disable=SC2034
 
-locenv_tool_python() {
+demmsoo_tool_python() {
     TOOL_NAME='python'
     TOOL_IMAGE='python:3.12-alpine'
     TOOL_COMMANDS=(python python3)
