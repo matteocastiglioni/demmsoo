@@ -7,6 +7,7 @@ LocEnv turns official Docker images into local commands: `php`, `node`, `npm`, `
 [![Docker](https://img.shields.io/badge/docker-required-blue?logo=docker)](https://docs.docker.com/get-docker/)
 [![Bash](https://img.shields.io/badge/bash-only-green?logo=gnu-bash)](https://www.gnu.org/software/bash/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey)](#requirements)
+[![CI](https://github.com/matteocastiglioni/locenv/actions/workflows/ci.yml/badge.svg)](https://github.com/matteocastiglioni/locenv/actions/workflows/ci.yml)
 
 ## Contents
 
