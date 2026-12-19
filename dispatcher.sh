@@ -1,0 +1,2425 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+SELF_NAME="${0##*/}"
+
+error() {
+    printf 'locenv: %s\n' "$*" >&2
+    exit 1
+}
+
+SELF_PATH="${0%/*}"
+if [[ $SELF_PATH == "$0" ]]; then
+    SELF_PATH='.'
+fi
+
+registry_path=''
+for registry_candidate in "$SELF_PATH/.locenv-tools.sh" "$SELF_PATH/tools/all-tools.sh"; do
+    if [[ -f $registry_candidate ]]; then
+        registry_path="$registry_candidate"
+        break
+    fi
+done
+if [[ -z $registry_path ]]; then
+    error 'tool registry not found. Run build.sh to install or repair the environment.'
+fi
+# shellcheck disable=SC1090
+source "$registry_path"
+
+# ---------------------------------------------------------------------------
+# Configuration: global config -> project manifest -> project config -> lockfile
+#
+# Precedence (lower to higher):
+#   registry definition
+#     -> global config overrides (~/.config/locenv/config.sh, user-owned,
+#        always trusted)
+#     -> project manifest (.locenv.ini, declarative data, no trust needed)
+#     -> project config (.locenv.sh, executable code, trusted only after
+#        "locenv allow")
+#     -> lockfile pins (.locenv.lock, generated data, no trust needed)
+#
+# .locenv.sh is sourced only when the digest of its content is approved for
+# its directory (direnv-style approval). Any edit changes the digest and
+# requires a new "locenv allow". The manifest and the lockfile are parsed as
+# data (never executed), so they are safe to commit and use in CI.
+# ---------------------------------------------------------------------------
+
+LOCENV_GLOBAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/locenv/config.sh"
+LOCENV_CUSTOM_TOOLS="${XDG_CONFIG_HOME:-$HOME/.config}/locenv/custom-tools.ini"
+LOCENV_TRUST_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/trusted"
+LOCENV_EXTRA_TOOLS=()
+PIN_SECTIONS=()
+PIN_INDEX=()
+LOCENV_CUSTOM_DEFINED=()
+PROJECT_CONFIG=''
+PROJECT_MANIFEST=''
+PROJECT_LOCKFILE=''
+PROJECT_TRUSTED=false
+INI_SECTIONS=()
+
+locenv_digest() {
+    sha256sum "$1" | cut -d' ' -f1
+}
+
+locenv_trust_store_file() {
+    local dir="$1"
+    printf '%s/%s' "$LOCENV_TRUST_DIR" "$(printf '%s' "$dir" | sha256sum | cut -d' ' -f1)"
+}
+
+locenv_dir_is_trusted() {
+    local dir="$1" digest="$2" store
+    store="$(locenv_trust_store_file "$dir")"
+    [[ -f $store ]] || return 1
+    grep -Fqx "$digest" "$store"
+}
+
+locenv_trust_record() {
+    local dir="$1" file="$2" digest store
+    digest="$(locenv_digest "$file")" || return 0
+    store="$(locenv_trust_store_file "$dir")"
+    mkdir -p "$LOCENV_TRUST_DIR"
+    if [[ -f $store ]] && grep -Fqx "$digest" "$store"; then
+        return 0
+    fi
+    printf '%s\n' "$digest" >>"$store"
+}
+
+locenv_register_tool() {
+    local name="$1"
+    [[ -n $name ]] || error 'locenv_register_tool requires a tool name.'
+    LOCENV_EXTRA_TOOLS+=("$name")
+}
+
+locenv_all_tools() {
+    # The registry scan picks up every declared locenv_tool_* function,
+    # including custom tools and project tools, so duplicates against
+    # LOCENV_EXTRA_TOOLS are dropped here.
+    local name
+    local -A seen=()
+    for name in $(locenv_registry_tools); do
+        if [[ -n ${seen[$name]+x} ]]; then
+            continue
+        fi
+        seen[$name]=1
+        printf '%s\n' "$name"
+    done
+    for name in "${LOCENV_EXTRA_TOOLS[@]}"; do
+        if [[ -n ${seen[$name]+x} ]]; then
+            continue
+        fi
+        seen[$name]=1
+        printf '%s\n' "$name"
+    done
+}
+
+locenv_find_project_config() {
+    local dir="$PWD" candidate
+    while true; do
+        candidate="$dir/.locenv.sh"
+        if [[ -f $candidate ]]; then
+            PROJECT_CONFIG="$candidate"
+            return 0
+        fi
+        if [[ $dir == '/' ]]; then
+            return 1
+        fi
+        dir="$(dirname "$dir")"
+    done
+}
+
+locenv_find_project_manifest() {
+    local dir="$PWD" candidate
+    while true; do
+        candidate="$dir/.locenv.ini"
+        if [[ -f $candidate ]]; then
+            PROJECT_MANIFEST="$candidate"
+            return 0
+        fi
+        if [[ $dir == '/' ]]; then
+            return 1
+        fi
+        dir="$(dirname "$dir")"
+    done
+}
+
+locenv_find_project_lockfile() {
+    local dir="$PWD" candidate
+    while true; do
+        candidate="$dir/.locenv.lock"
+        if [[ -f $candidate ]]; then
+            PROJECT_LOCKFILE="$candidate"
+            return 0
+        fi
+        if [[ $dir == '/' ]]; then
+            return 1
+        fi
+        dir="$(dirname "$dir")"
+    done
+}
+
+# Parse an INI-like locenv file (manifest or lockfile) into parallel arrays.
+#
+# Format (data only, never executed):
+#   [section]           section name: a tool command (e.g. [php]) or the
+#                       special [project] section
+#   key = value         single value (image, entrypoint, user, ...)
+#   key[] = value       appends to a list (env, mounts, run, ...)
+#
+# Rules: '#' and ';' start a comment; values are taken verbatim (no quoting,
+# no escapes); unknown keys are an error, so typos never pass silently.
+#
+# Output:
+#   INI_SECTIONS        array of section names, in order of first appearance
+#   INI_KEYS_<n>        array of keys for the n-th section (1-based)
+#   INI_VALUES_<n>      array of values for the n-th section (same indexes)
+locenv_parse_ini() {
+    local file="$1" line section='' index=0 key value trimmed
+    local -a sections=()
+
+    INI_SECTIONS=()
+    # The positional arrays of a previous parse would otherwise accumulate
+    # keys of the new file: every start wipes the numbered slots of the
+    # previous run by resetting them when each section is first seen.
+    while IFS= read -r line || [[ -n $line ]]; do
+        # Strip comments: a '#' or ';' at the start of the line, or after
+        # whitespace, starts a comment. Values are taken verbatim otherwise.
+        trimmed="${line%%"${line%%[![:space:]]*}"}"
+        case "$trimmed" in
+        '#'* | ';'*) continue ;;
+        esac
+        trimmed="${line%%[[:space:]]#*}"
+        trimmed="${trimmed%%[[:space:]];*}"
+        trimmed="${trimmed##"${trimmed%%[![:space:]]*}"}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        [[ -n $trimmed ]] || continue
+
+        if [[ $trimmed == '['*']' ]]; then
+            section="${trimmed:1:${#trimmed}-2}"
+            section="${section%%[[:space:]]*}"
+            [[ -n $section ]] || error "empty section name in $file."
+            for ((index = 0; index < ${#sections[@]}; index++)); do
+                [[ ${sections[index]} == "$section" ]] && break
+            done
+            if ((index == ${#sections[@]})); then
+                sections+=("$section")
+                # Reset instead of plain declare: the numbered slot may
+                # still hold the keys of a previous parse of another file.
+                declare -g -a "INI_KEYS_${#sections[@]}=()"
+                declare -g -a "INI_VALUES_${#sections[@]}=()"
+                eval "INI_KEYS_${#sections[@]}=()"
+                eval "INI_VALUES_${#sections[@]}=()"
+            fi
+            continue
+        fi
+
+        [[ -n $section ]] || error "key outside a section in $file: $line"
+        if [[ $trimmed == *'[] ='* || $trimmed == *'[]='* ]]; then
+            key="${trimmed%%[]*}"
+            key="${key//[[:space:]]/}"
+            value="${trimmed#*=}"
+            value="${value##"${value%%[![:space:]]*}"}"
+        else
+            [[ $trimmed == *=* ]] || error "invalid line in $file (expected 'key = value'): $line"
+            key="${trimmed%%=*}"
+            key="${key%"${key##*[![:space:]]}"}"
+            key="${key//[[:space:]]/}"
+            value="${trimmed#*=}"
+            value="${value##"${value%%[![:space:]]*}"}"
+        fi
+        [[ -n $key ]] || error "empty key in $file: $line"
+
+        for ((index = 0; index < ${#sections[@]}; index++)); do
+            [[ ${sections[index]} == "$section" ]] && break
+        done
+        local -n keys="INI_KEYS_$((index + 1))"
+        local -n values="INI_VALUES_$((index + 1))"
+        keys+=("$key")
+        values+=("$value")
+    done <"$file"
+
+    INI_SECTIONS=("${sections[@]}")
+}
+
+# Apply one parsed INI section to the current tool state. Only declarative
+# fields are accepted; hooks and run instructions are not available in data
+# files (they are code, and belong to .locenv.sh).
+locenv_apply_ini_section() {
+    # An optional third argument selects the array prefix. Values loaded
+    # from the custom-tools file are copied into PIN_KEYS_n / PIN_VALUES_n
+    # because the INI_* arrays are reused by every later parse.
+    local section="$1" prefix="${3:-INI}"
+    # Namerefs to dynamically named arrays: ShellCheck cannot follow them.
+    # shellcheck disable=SC2178
+    local -n keys="${prefix}_KEYS_$2"
+    # shellcheck disable=SC2178
+    local -n values="${prefix}_VALUES_$2"
+    local index key value
+
+    for ((index = 0; index < ${#keys[@]}; index++)); do
+        key="${keys[index]}"
+        value="${values[index]}"
+        case "$key" in
+        image)
+            # Same validation as locenv run --image: the value goes to docker
+            # verbatim, so it must not be able to inject docker flags.
+            [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "invalid image '$value' in [$section]."
+            TOOL_IMAGE="$value"
+            ;;
+        container_command) TOOL_CONTAINER_COMMAND="$value" ;;
+        entrypoint)
+            [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || error "invalid entrypoint '$value' in [$section]."
+            TOOL_ENTRYPOINT="$value"
+            ;;
+        user)
+            [[ $value == 'host' || $value == 'root' ]] || error "invalid user '$value' for $section (expected host or root)."
+            TOOL_USER="$value"
+            ;;
+        env) TOOL_ENV+=("$value") ;;
+        mounts) TOOL_MOUNTS+=("$value") ;;
+        cache_name) TOOL_CACHE_NAME="$value" ;;
+        cache_mount) TOOL_CACHE_MOUNT="$value" ;;
+        cache_env) TOOL_CACHE_ENV+=("$value") ;;
+        server_trigger) TOOL_SERVER_TRIGGER="$value" ;;
+        server_engine)
+            [[ $value == 'endpoint' || $value == '' ]] || error "invalid server_engine '$value' for $section (expected endpoint)."
+            TOOL_SERVER_ENGINE="$value"
+            ;;
+        server_adapters) TOOL_SERVER_ADAPTERS+=("$value") ;;
+        commands) TOOL_COMMANDS+=("$value") ;;
+        *) error "unknown key '$key' in [$section] (declarative files support: image, container_command, commands, entrypoint, user, env, mounts, cache_name, cache_mount, cache_env, server_trigger, server_engine, server_adapters)." ;;
+        esac
+    done
+}
+
+# Apply the [project] section of the manifest: extra tool registrations.
+locenv_apply_manifest_project() {
+    local index key value
+    # shellcheck disable=SC2178
+    local -n keys="INI_KEYS_$1"
+    # shellcheck disable=SC2178
+    local -n values="INI_VALUES_$1"
+
+    for ((index = 0; index < ${#keys[@]}; index++)); do
+        key="${keys[index]}"
+        value="${values[index]}"
+        case "$key" in
+        tools) locenv_register_tool "$value" ;;
+        *) error "unknown key '$key' in [project] (supported: tools)." ;;
+        esac
+    done
+}
+
+# Custom tools: definitions written by "locenv add NAME:IMAGE" into
+# ~/.config/locenv/custom-tools.ini. The file is INI data in the same format
+# as the lockfile, parsed and never executed. Each section defines a
+# locenv_tool_<name> function whose body replays the stored fields; the
+# name of the function comes from the section, not from user free text, and
+# the values are validated the same way .locenv.ini values are.
+load_custom_tools() {
+    [[ -f $LOCENV_CUSTOM_TOOLS ]] || return 0
+    locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+    local index section pin
+    for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+        section="${INI_SECTIONS[index]}"
+        [[ $section =~ ^[a-z][a-z0-9_-]*$ ]] || continue
+        LOCENV_CUSTOM_DEFINED+=("$section")
+        # The section data must outlive this parse: the INI_* arrays are
+        # reused by every later parse, so the values are copied into the
+        # private PIN_* arrays.
+        pin=$((index + 1))
+        PIN_SECTIONS+=("$section")
+        PIN_INDEX+=("$pin")
+        # shellcheck disable=SC1087
+        eval "PIN_KEYS_$pin=(\"\${INI_KEYS_$pin[@]}\")"
+        # shellcheck disable=SC1087
+        eval "PIN_VALUES_$pin=(\"\${INI_VALUES_$pin[@]}\")"
+        eval "locenv_tool_${section}() { locenv_replay_custom '$section' \"\$@\"; }"
+    done
+    INI_SECTIONS=()
+}
+
+# Replay one custom definition: called as the body of the generated
+# locenv_tool_<name> function.
+locenv_replay_custom() {
+    local tool="$1"
+    local position
+    # The generated function carries the identity fields, then the stored
+    # section applies its (possibly empty) list of overrides. Every field
+    # is reset first: the function may be called after another definition.
+    TOOL_NAME="$tool"
+    TOOL_COMMANDS=("$tool")
+    TOOL_IMAGE=''
+    TOOL_CONTAINER_COMMAND=''
+    TOOL_ENTRYPOINT=''
+    TOOL_USER='host'
+    TOOL_ENV=()
+    TOOL_MOUNTS=()
+    TOOL_CACHE_NAME=''
+    TOOL_CACHE_MOUNT=''
+    TOOL_CACHE_ENV=()
+    TOOL_SERVER_TRIGGER=''
+    TOOL_SERVER_ENGINE=''
+    TOOL_SERVER_ADAPTERS=()
+    TOOL_HOOKS=()
+    TOOL_RUN=()
+    for position in "${!PIN_INDEX[@]}"; do
+        if [[ ${PIN_SECTIONS[position]} == "$tool" ]]; then
+            locenv_apply_ini_section "$tool" "${PIN_INDEX[position]}" 'PIN'
+            return 0
+        fi
+    done
+}
+
+# Snapshot the current TOOL_* state of one command into the custom-tools
+# file. Called by "locenv add" with the definition in scope. With
+# "override-only" (second argument) only the fields that differ from the
+# defaults are stored, for a brand-new custom tool; otherwise the full
+# state is stored, for a pin of an existing tool.
+custom_tool_snapshot() {
+    local tool="$1" override_only="${2:-}"
+    local index found='' entry key_index
+    mkdir -p "$(dirname "$LOCENV_CUSTOM_TOOLS")"
+
+    # The previous content is read and rendered BEFORE the new file is
+    # written: a redirection on the same file would truncate it before the
+    # parser could read it.
+    local -a preserved=()
+    if [[ -f $LOCENV_CUSTOM_TOOLS ]]; then
+        locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+        for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+            if [[ ${INI_SECTIONS[index]} == "$tool" ]]; then
+                found=1
+                continue
+            fi
+            # shellcheck disable=SC2178
+            local -n keys_ref="INI_KEYS_$((index + 1))"
+            # shellcheck disable=SC2178
+            local -n values_ref="INI_VALUES_$((index + 1))"
+            preserved+=("[$(printf '%s' "${INI_SECTIONS[index]}")]")
+            for ((key_index = 0; key_index < ${#keys_ref[@]}; key_index++)); do
+                preserved+=("${keys_ref[key_index]} = ${values_ref[key_index]}")
+            done
+            preserved+=('')
+        done
+        INI_SECTIONS=()
+    fi
+
+    local -a lines=()
+    lines+=("[$tool]")
+    lines+=("image = $TOOL_IMAGE")
+    # Without its own entrypoint the dispatcher passes the command args
+    # verbatim, which is the right default for a generic custom image; a
+    # pin of an existing tool keeps its explicit container_command.
+    if [[ -n $TOOL_CONTAINER_COMMAND && (-z $override_only || $TOOL_CONTAINER_COMMAND != "$tool") ]]; then
+        lines+=("container_command = $TOOL_CONTAINER_COMMAND")
+    fi
+    # A pinned tool may serve more than one command (python/python3): the
+    # replay must rebuild the same command list.
+    for entry in "${TOOL_COMMANDS[@]}"; do
+        if [[ $entry != "$tool" ]]; then
+            lines+=("commands[] = $entry")
+        fi
+    done
+    if [[ -n $TOOL_ENTRYPOINT ]]; then
+        lines+=("entrypoint = $TOOL_ENTRYPOINT")
+    fi
+    if [[ $TOOL_USER != 'host' ]]; then
+        lines+=("user = $TOOL_USER")
+    fi
+    for entry in "${TOOL_ENV[@]}"; do
+        lines+=("env[] = $entry")
+    done
+    for entry in "${TOOL_MOUNTS[@]}"; do
+        lines+=("mounts[] = $entry")
+    done
+    if [[ -n $TOOL_CACHE_NAME ]]; then
+        lines+=("cache_name = $TOOL_CACHE_NAME")
+        lines+=("cache_mount = $TOOL_CACHE_MOUNT")
+        for entry in "${TOOL_CACHE_ENV[@]}"; do
+            lines+=("cache_env[] = $entry")
+        done
+    fi
+    if [[ -n $TOOL_SERVER_TRIGGER ]]; then
+        lines+=("server_trigger = $TOOL_SERVER_TRIGGER")
+        lines+=("server_engine = $TOOL_SERVER_ENGINE")
+    fi
+    for entry in "${TOOL_SERVER_ADAPTERS[@]}"; do
+        lines+=("server_adapters[] = $entry")
+    done
+    lines+=('')
+
+    {
+        for entry in "${preserved[@]}"; do
+            printf '%s\n' "$entry"
+        done
+        for entry in "${lines[@]}"; do
+            printf '%s\n' "$entry"
+        done
+    } >"$LOCENV_CUSTOM_TOOLS"
+    [[ -n $found ]] || LOCENV_CUSTOM_DEFINED+=("$tool")
+}
+
+# Delete the definition of one custom tool from the custom-tools file,
+# keeping every other section untouched. Called by "locenv remove" so a
+# removed tool stops being registered (and listed) as well.
+custom_tool_forget() {
+    local tool="$1"
+    local index key_index entry
+    local -a preserved=()
+
+    [[ -f $LOCENV_CUSTOM_TOOLS ]] || return 0
+    locenv_parse_ini "$LOCENV_CUSTOM_TOOLS"
+    for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+        if [[ ${INI_SECTIONS[index]} == "$tool" ]]; then
+            continue
+        fi
+        # shellcheck disable=SC2178
+        local -n keys_ref="INI_KEYS_$((index + 1))"
+        # shellcheck disable=SC2178
+        local -n values_ref="INI_VALUES_$((index + 1))"
+        preserved+=("[${INI_SECTIONS[index]}]")
+        for ((key_index = 0; key_index < ${#keys_ref[@]}; key_index++)); do
+            preserved+=("${keys_ref[key_index]} = ${values_ref[key_index]}")
+        done
+        preserved+=('')
+    done
+    INI_SECTIONS=()
+
+    if [[ ${#preserved[@]} -eq 0 ]]; then
+        rm -f "$LOCENV_CUSTOM_TOOLS"
+        return 0
+    fi
+    {
+        for entry in "${preserved[@]}"; do
+            printf '%s\n' "$entry"
+        done
+    } >"$LOCENV_CUSTOM_TOOLS"
+}
+
+load_locenv_config() {
+    local config_dir section index
+
+    if [[ -f $LOCENV_GLOBAL_CONFIG ]]; then
+        # shellcheck disable=SC1090
+        source "$LOCENV_GLOBAL_CONFIG"
+    fi
+
+    # Custom tools (data file written by "locenv add NAME:IMAGE"): loaded
+    # before the project files, so project-level definitions and overrides
+    # win over the user-level custom definitions.
+    load_custom_tools
+
+    # Manifest (.locenv.ini): declarative data, parsed not executed, no trust
+    # needed. Applied before .locenv.sh so code overrides data.
+    if locenv_find_project_manifest; then
+        locenv_parse_ini "$PROJECT_MANIFEST"
+        for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+            section="${INI_SECTIONS[index]}"
+            if [[ $section == 'project' ]]; then
+                locenv_apply_manifest_project "$((index + 1))"
+            fi
+        done
+    fi
+
+    if locenv_find_project_config; then
+        config_dir="$(dirname "$PROJECT_CONFIG")"
+        PROJECT_LOCKFILE="$config_dir/.locenv.lock"
+        [[ -f $PROJECT_LOCKFILE ]] || PROJECT_LOCKFILE=''
+
+        if ! locenv_dir_is_trusted "$config_dir" "$(locenv_digest "$PROJECT_CONFIG")"; then
+            printf 'locenv: ignoring untrusted project config %s. Approve it with "locenv allow".\n' "$PROJECT_CONFIG" >&2
+        else
+            PROJECT_TRUSTED=true
+            # shellcheck disable=SC1090
+            source "$PROJECT_CONFIG"
+        fi
+    else
+        # No project config: the lockfile (if any) still applies on its own,
+        # so a project can ship only generated data.
+        locenv_find_project_lockfile || true
+    fi
+
+    # Lockfile (.locenv.lock): generated data, parsed not executed, no trust
+    # needed. Wins over every other source (image only).
+    if [[ -n $PROJECT_LOCKFILE ]]; then
+        locenv_parse_ini "$PROJECT_LOCKFILE"
+    fi
+}
+
+# Print the full help of one subcommand and exit. Shared by the -h/--help
+# handling of every subcommand handler, so each command documents itself.
+subcommand_usage() {
+    case "$1" in
+    add)
+        cat <<'EOF'
+Usage: locenv add TOOL [TOOL...]
+       locenv add NAME:IMAGE_TAG
+       locenv add NAME --image IMAGE
+
+Install the commands of one or more tools as permanent shims in
+~/.local/bin. If a tool uses a custom image, the image is built on first
+use. The tool must be defined in the locenv registry. Each command
+behaves like a native executable.
+
+  locenv add TOOL [TOOL...]
+      Install the commands of one or more registered tools.
+
+      Example: locenv add jq python
+
+  locenv add NAME:IMAGE_TAG
+      Define a custom tool not present in the registry and install its
+      command: the command name is the last segment of the image reference
+      (without tag), the executable inside the container has the same
+      name. The definition is saved as data in
+      ~/.config/locenv/custom-tools.ini and survives across shells;
+      "locenv remove NAME" deletes the definition together with the shims
+      and images.
+
+      A tag is mandatory in this form, so the image is never floating.
+
+      Example: locenv add alpine/helm:3.14   (defines and installs helm)
+
+  locenv add NAME --image IMAGE
+      Pin an already registered tool to an image (same effect as a
+      [NAME] section in .locenv.ini, but saved for every project), or
+      define a custom tool with an image reference too complex for the
+      short form (registry with port, digest).
+
+      Example: locenv add python --image python:3.11-alpine
+EOF
+        ;;
+    list)
+        cat <<'EOF'
+Usage: locenv list [--all]
+
+Show the tools whose shims are installed in ~/.local/bin, with their
+image and commands.
+
+Options:
+  --all    Show every registered tool, including the ones that are not
+           installed yet.
+
+Example: locenv list --all
+EOF
+        ;;
+    search)
+        cat <<'EOF'
+Usage: locenv search TERM
+
+Search Docker Hub for images. Official images come first, then the most
+popular ones.
+
+Example: locenv search php
+EOF
+        ;;
+    run)
+        cat <<'EOF'
+Usage: locenv run --image IMAGE [RUN_OPTIONS] -- COMMAND [COMMAND_ARGS...]
+
+Run a one-off command in an arbitrary image, without installing a
+permanent shim.
+
+Run options:
+  --image IMAGE, -i IMAGE       Docker image to use. (Required.)
+  --entrypoint EXECUTABLE       Docker --entrypoint override.
+  --env KEY=VALUE, -e KEY=VALUE Environment variable, repeatable.
+  --mount HOST:CONTAINER[:ro]   Extra volume, repeatable.
+
+Example: locenv run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
+EOF
+        ;;
+    remove)
+        cat <<'EOF'
+Usage: locenv remove TOOL [TOOL...] [--dry-run]
+       locenv remove --all [--dry-run]
+
+Remove the commands, images and cache of one or more tools. Resources
+still used by other installed tools are kept, and project files
+(.locenv.ini, .locenv.sh, .locenv.lock) are never touched. Useful to
+clean up a tool that was installed only to try it.
+
+Options:
+  --all          Remove every registered tool.
+  --dry-run, -n  Only show what would be removed.
+
+Example: locenv remove php --dry-run
+EOF
+        ;;
+    config)
+        cat <<'EOF'
+Usage: locenv config [COMMAND]
+
+Show where the configuration is loaded from and how a command is
+resolved: the global config, the project manifest (.locenv.ini), the
+project config (.locenv.sh), the lockfile (.locenv.lock) and the trust
+state.
+EOF
+        ;;
+    allow)
+        cat <<'EOF'
+Usage: locenv allow [DIR]
+
+Approve the project config (.locenv.sh) of a directory (default: the
+current project). The approval is bound to the content of the file: any
+later edit requires a new approval.
+EOF
+        ;;
+    deny)
+        cat <<'EOF'
+Usage: locenv deny [DIR]
+
+Revoke the approval for a project directory. The project config
+(.locenv.sh) is ignored again; the manifest and the lockfile are data and
+keep applying.
+EOF
+        ;;
+    lock)
+        cat <<'EOF'
+Usage: locenv lock [TOOL...]
+
+Write a .locenv.lock file that pins the image of each tool (using the
+local image ID when available). The lockfile wins over the image settings
+of .locenv.ini and .locenv.sh.
+EOF
+        ;;
+    esac
+    printf '\nRun "locenv --help" for the list of subcommands.\n'
+    exit 0
+}
+
+handle_locenv_config() {
+    local requested="${1:-}"
+
+    if [[ $requested == -h || $requested == --help ]]; then
+        subcommand_usage config
+    fi
+
+    printf 'global config:    %s' "$LOCENV_GLOBAL_CONFIG"
+    if [[ -f $LOCENV_GLOBAL_CONFIG ]]; then
+        printf ' (present)\n'
+    else
+        printf ' (not present)\n'
+    fi
+
+    if [[ -n $PROJECT_MANIFEST ]]; then
+        printf 'manifest:         %s\n' "$PROJECT_MANIFEST"
+    else
+        printf 'manifest:         none (searched from %s upward)\n' "$PWD"
+    fi
+
+    if [[ -z $PROJECT_CONFIG ]]; then
+        printf 'project config:   none (searched from %s upward)\n' "$PWD"
+    else
+        printf 'project config:   %s' "$PROJECT_CONFIG"
+        if [[ $PROJECT_TRUSTED == true ]]; then
+            printf ' (trusted)\n'
+        else
+            printf ' (not trusted; run "locenv allow")\n'
+        fi
+    fi
+
+    if [[ -n $PROJECT_LOCKFILE ]]; then
+        printf 'lockfile:         %s\n' "$PROJECT_LOCKFILE"
+    else
+        printf 'lockfile:         none\n'
+    fi
+
+    if [[ -n $requested ]]; then
+        resolve_tool_name "$requested"
+        printf 'resolved image:   %s\n' "$TOOL_IMAGE"
+        if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
+            local run_line
+            printf 'derived image:    %s\n' "$(derived_image_name "$TOOL_NAME" "$TOOL_IMAGE" "${TOOL_RUN[@]}")"
+            for run_line in "${TOOL_RUN[@]}"; do
+                printf 'custom run:       %s\n' "$run_line"
+            done
+        fi
+        if [[ -n $TOOL_CONTAINER_COMMAND ]]; then
+            printf 'resolved command: %s\n' "$TOOL_CONTAINER_COMMAND"
+        else
+            printf 'resolved command: (verbatim command args)\n'
+        fi
+    fi
+}
+
+handle_locenv_allow() {
+    local dir="${1:-}" candidate
+
+    if [[ $dir == -h || $dir == --help ]]; then
+        subcommand_usage allow
+    fi
+
+    if [[ -z $dir ]]; then
+        if [[ -n $PROJECT_CONFIG ]]; then
+            dir="$(dirname "$PROJECT_CONFIG")"
+        else
+            error 'no project config found from the current directory; run locenv allow inside the project or pass a directory.'
+        fi
+    fi
+    if [[ ! -d $dir ]]; then
+        error "not a directory: $dir"
+    fi
+    candidate="$dir/.locenv.sh"
+    if [[ ! -f $candidate ]]; then
+        error "no project config found in: $dir"
+    fi
+
+    printf 'Allow locenv config %s (digest %s)? [y/N] ' "$candidate" "$(locenv_digest "$candidate" | cut -c1-12)"
+    local reply=''
+    read -r reply || reply=''
+    if [[ $reply != y && $reply != Y ]]; then
+        error 'not confirmed; the config remains untrusted.'
+    fi
+
+    locenv_trust_record "$dir" "$candidate"
+    printf 'locenv: config trusted for %s\n' "$dir"
+}
+
+handle_locenv_deny() {
+    local dir="${1:-}" store
+
+    if [[ $dir == -h || $dir == --help ]]; then
+        subcommand_usage deny
+    fi
+
+    if [[ -z $dir ]]; then
+        if [[ -n $PROJECT_CONFIG ]]; then
+            dir="$(dirname "$PROJECT_CONFIG")"
+        else
+            dir="$PWD"
+        fi
+    fi
+    store="$(locenv_trust_store_file "$dir")"
+    if [[ ! -f $store ]]; then
+        printf 'locenv: no trust record for %s\n' "$dir"
+        return 0
+    fi
+    rm -f "$store"
+    printf 'locenv: trust removed for %s\n' "$dir"
+}
+
+handle_locenv_lock() {
+    local -a requested=("$@")
+    local -a tools=()
+    local -a available=()
+    local tool_name tool_command image_id lock_path lock_dir
+
+    for tool_name in "${requested[@]}"; do
+        if [[ $tool_name == -h || $tool_name == --help ]]; then
+            subcommand_usage lock
+        fi
+    done
+
+    for tool_name in $(locenv_all_tools); do
+        available+=("$tool_name")
+        if [[ ${#requested[@]} -eq 0 ]]; then
+            tools+=("$tool_name")
+        elif [[ " ${requested[*]} " == *" $tool_name "* ]]; then
+            tools+=("$tool_name")
+        fi
+    done
+
+    for tool_name in "${requested[@]}"; do
+        if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
+            error "unknown tool: $tool_name. Available tools: ${available[*]}."
+        fi
+    done
+
+    if [[ ${#tools[@]} -eq 0 ]]; then
+        error 'locenv lock: no matching tools.'
+    fi
+
+    if [[ -n $PROJECT_CONFIG ]]; then
+        lock_dir="$(dirname "$PROJECT_CONFIG")"
+    else
+        lock_dir="$PWD"
+    fi
+    lock_path="$lock_dir/.locenv.lock"
+
+    {
+        printf '# locenv lockfile. Generated by "locenv lock"; do not edit by hand.\n'
+        printf '# Pins the image per command. The lockfile wins over .locenv.ini and .locenv.sh.\n\n'
+        for tool_name in "${tools[@]}"; do
+            "locenv_tool_${tool_name}"
+            for tool_command in "${TOOL_COMMANDS[@]}"; do
+                if declare -F "locenv_override_${tool_command}" >/dev/null; then
+                    "locenv_override_${tool_command}"
+                fi
+                image_id="$TOOL_IMAGE"
+                if docker image inspect "$TOOL_IMAGE" >/dev/null 2>&1; then
+                    image_id="$(docker image inspect --format '{{.Id}}' "$TOOL_IMAGE")"
+                fi
+                printf '[%s]\n' "$tool_command"
+                printf 'image = %s\n' "$image_id"
+                printf '\n'
+            done
+        done
+    } >"$lock_path"
+
+    printf 'locenv: lockfile written: %s\n' "$lock_path"
+}
+
+load_locenv_config
+
+usage() {
+    cat <<'EOF'
+LocEnv runs developer tools inside Docker containers, without installing
+them on your machine. Tool commands (php, node, composer, ...) accept the
+same arguments as the original executables.
+
+Usage:
+  locenv SUBCOMMAND [ARGUMENTS...]
+  TOOL [WRAPPER_OPTIONS...] [--] [COMMAND_ARGUMENTS...]
+
+No tool is preinstalled: install the ones you need with "locenv add",
+and find more with "locenv search" and "locenv list".
+
+Subcommands:
+  add      Install the commands of one or more tools as permanent shims.
+  list     Show the installed tools (--all: every registered tool).
+  search   Search Docker Hub for images.
+  run      Run a one-off command in an arbitrary image.
+  remove   Remove the commands, images and cache of tools.
+  config   Show where the configuration is loaded from.
+  allow    Approve the project config (.locenv.sh) of a directory.
+  deny     Revoke the approval for a project directory.
+  lock     Write a .locenv.lock file pinning the image of each tool.
+
+Wrapper options (accepted only immediately after the tool command name;
+as soon as a command argument is found, the rest is passed untouched):
+  --locenv-root, --ler          Run the command as root in the container
+  --locenv-port PORT            Publish the same host and container port
+  --locenv-port HOST:CONTAINER  Publish different host and container ports
+  --locenv-help, --leh          Show this help
+
+Run "locenv SUBCOMMAND --help" for the details of a subcommand.
+EOF
+}
+
+case "$SELF_NAME" in
+.locenv-dispatcher)
+    [[ $# -gt 0 ]] || error 'internal dispatcher requires a shim command.'
+    command_name="$1"
+    shift
+    ;;
+*)
+    command_name="$SELF_NAME"
+    ;;
+esac
+
+command_args=()
+wrapper_options=()
+publish_requested=false
+
+while (($# > 0)); do
+    if [[ $1 == '--' ]]; then
+        shift
+        command_args+=("$@")
+        break
+    fi
+
+    case "$1" in
+    --locenv-root | --ler)
+        wrapper_options+=(--locenv-root)
+        ;;
+    --locenv-port | --lep)
+        [[ $# -ge 2 ]] || error '--locenv-port requires a value.'
+        wrapper_options+=(--locenv-port "$2")
+        publish_requested=true
+        shift
+        ;;
+    --locenv-port=* | --lep=*)
+        wrapper_options+=(--locenv-port "${1#*=}")
+        publish_requested=true
+        ;;
+    --locenv-help | --leh)
+        usage
+        exit 0
+        ;;
+    *)
+        command_args+=("$@")
+        break
+        ;;
+    esac
+
+    shift
+done
+
+resolve_tool_name() {
+    local name="$1" tool_function matched=false
+
+    TOOL_NAME=''
+    TOOL_IMAGE=''
+    TOOL_COMMANDS=()
+    TOOL_CONTAINER_COMMAND=''
+    TOOL_ENTRYPOINT=''
+    TOOL_USER='host'
+    TOOL_ENV=()
+    TOOL_MOUNTS=()
+    TOOL_CACHE_NAME=''
+    TOOL_CACHE_MOUNT=''
+    TOOL_CACHE_ENV=()
+    TOOL_SERVER_TRIGGER=''
+    TOOL_SERVER_ENGINE=''
+    TOOL_SERVER_ADAPTERS=()
+    TOOL_HOOKS=()
+    TOOL_RUN=()
+
+    for tool_function in $(locenv_all_tools); do
+        "locenv_tool_${tool_function}"
+        if [[ " ${TOOL_COMMANDS[*]} " == *" $name "* ]]; then
+            matched=true
+            break
+        fi
+    done
+
+    if [[ $matched != true ]]; then
+        error "unsupported shim command: $name"
+    fi
+
+    local index
+
+    # Manifest section for this command (data, lower priority than code).
+    if [[ -n $PROJECT_MANIFEST ]]; then
+        for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+            if [[ ${INI_SECTIONS[index]} == "$name" ]]; then
+                locenv_apply_ini_section "$name" "$((index + 1))"
+            fi
+        done
+    fi
+
+    if declare -F "locenv_override_${name}" >/dev/null; then
+        "locenv_override_${name}"
+    fi
+
+    # Lockfile section for this command (data, highest priority, image only).
+    if [[ -n $PROJECT_LOCKFILE ]]; then
+        for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+            if [[ ${INI_SECTIONS[index]} == "$name" ]]; then
+                locenv_apply_ini_section "$name" "$((index + 1))"
+            fi
+        done
+    fi
+}
+
+resolve_tool() {
+    resolve_tool_name "$command_name"
+
+    image="$TOOL_IMAGE"
+    # Empty TOOL_CONTAINER_COMMAND means pass-through: command_args become the
+    # container command verbatim (used by locenv run and by images that rely
+    # on their own ENTRYPOINT). Use ${var-default}, not ${var:-default}.
+    container_command="${TOOL_CONTAINER_COMMAND-$command_name}"
+    cache_name="$TOOL_CACHE_NAME"
+    tool_user="$TOOL_USER"
+    tool_entrypoint="$TOOL_ENTRYPOINT"
+    tool_env=("${TOOL_ENV[@]}")
+    tool_mounts=("${TOOL_MOUNTS[@]}")
+    tool_cache_mount="$TOOL_CACHE_MOUNT"
+    tool_cache_env=("${TOOL_CACHE_ENV[@]}")
+    tool_server_trigger="$TOOL_SERVER_TRIGGER"
+    tool_server_engine="$TOOL_SERVER_ENGINE"
+    tool_server_adapters=("${TOOL_SERVER_ADAPTERS[@]}")
+    tool_hooks=("${TOOL_HOOKS[@]}")
+    tool_run=("${TOOL_RUN[@]}")
+}
+
+locenv_shim_template() {
+    cat <<'SHIM'
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+command_name="${0##*/}"
+dispatcher="${HOME:?HOME is not set}/.local/bin/.locenv-dispatcher"
+
+if [[ ! -x "$dispatcher" ]]; then
+    printf 'locenv: dispatcher not found: %s\n' "$dispatcher" >&2
+    printf 'Run build.sh to install or repair the environment.\n' >&2
+    exit 1
+fi
+
+exec "$dispatcher" "$command_name" "$@"
+SHIM
+}
+
+# True when at least one command of the tool is installed as a locenv shim
+# in ~/.local/bin. A file that is not a locenv shim does not count.
+tool_is_installed() {
+    local tool_command destination
+    for tool_command in "${TOOL_COMMANDS[@]}"; do
+        destination="$HOME/.local/bin/$tool_command"
+        if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+handle_locenv_list() {
+    local tool_name marker show_all=false argument
+
+    for argument in "$@"; do
+        case "$argument" in
+        --all) show_all=true ;;
+        -h | --help) subcommand_usage list ;;
+        *) error "unknown locenv list option: $argument" ;;
+        esac
+    done
+
+    for tool_name in $(locenv_all_tools); do
+        TOOL_RUN=()
+        marker=''
+        if [[ " ${LOCENV_EXTRA_TOOLS[*]} " == *" $tool_name "* ]]; then
+            marker=' (project)'
+        fi
+        "locenv_tool_${tool_name}"
+        if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
+            marker="$marker (custom)"
+        fi
+        if [[ $show_all != true ]] && ! tool_is_installed; then
+            continue
+        fi
+        printf '%-10s %-28s %s%s\n' "$TOOL_NAME" "$TOOL_IMAGE" "commands: ${TOOL_COMMANDS[*]}" "$marker"
+    done
+}
+
+# Name of the derived image for a tool that declares TOOL_RUN instructions.
+# The tag is a digest of the base image and the instructions, so the image is
+# rebuilt automatically only when the definition changes.
+derived_image_name() {
+    local tool_name="$1" base="$2" line
+    local hash_input="$base" hash
+    shift 2
+    for line in "$@"; do
+        hash_input+=$'\n'"$line"
+    done
+    hash="$(printf '%s' "$hash_input" | sha256sum | cut -c1-12)"
+    printf 'locenv/%s:%s' "$tool_name" "$hash"
+}
+
+# If the tool (or a config override) declares TOOL_RUN instructions, build a
+# derived image from the base image on demand and use it. The generated
+# Dockerfile is minimal: FROM <base> plus one RUN per instruction.
+ensure_tool_image() {
+    [[ ${#tool_run[@]} -gt 0 ]] || return 0
+
+    local derived run_line temporary_context
+    derived="$(derived_image_name "$TOOL_NAME" "$image" "${tool_run[@]}")"
+
+    if ! docker image inspect "$derived" >/dev/null 2>&1; then
+        printf 'locenv: building custom image %s (base: %s)...\n' "$derived" "$image" >&2
+        temporary_context="$(mktemp -d)"
+        {
+            printf 'FROM %s\n' "$image"
+            for run_line in "${tool_run[@]}"; do
+                printf 'RUN %s\n' "$run_line"
+            done
+        } >"$temporary_context/Dockerfile"
+        if ! docker build -t "$derived" "$temporary_context" >&2; then
+            rm -rf "$temporary_context"
+            error "failed to build the custom image $derived."
+        fi
+        rm -rf "$temporary_context"
+    fi
+
+    image="$derived"
+}
+
+# Print a character repeated COUNT times.
+repeat_char() {
+    local char="$1" count="$2" out=''
+    while ((count-- > 0)); do
+        out+="$char"
+    done
+    printf '%s' "$out"
+}
+
+# Print a horizontal rule of the search table. Arguments: left corner,
+# middle junction, right corner, then one width per column.
+table_rule() {
+    local left="$1" middle="$2" right="$3" line index
+    shift 3
+    local -a widths=("$@")
+    line="$left"
+    for index in "${!widths[@]}"; do
+        if ((index > 0)); then
+            line+="$middle"
+        fi
+        line+="$(repeat_char '─' $((widths[index] + 2)))"
+    done
+    printf '%s%s\n' "$line" "$right"
+}
+
+# Print the display width of a string in terminal columns. ASCII text is
+# measured by length; anything else goes through `wc -L`, which accounts for
+# wide characters (emoji, CJK) that occupy two columns. Where `wc -L` is not
+# available (BSD/macOS), the character count is used as a fallback.
+display_width() {
+    local value="$1" width
+    if [[ $value != *[![:ascii:]]* ]]; then
+        printf '%s' "${#value}"
+        return 0
+    fi
+    width="$(printf '%s' "$value" | wc -L 2>/dev/null)" || width=''
+    width="${width//[[:space:]]/}"
+    if [[ ! $width =~ ^[0-9]+$ ]]; then
+        width="${#value}"
+    fi
+    printf '%s' "$width"
+}
+
+# Cut a string to a maximum display width, ending with an ellipsis when it
+# does not fit. Used for cells that must not widen the table.
+truncate_columns() {
+    local value="$1" width="$2" out='' char
+    if (($(display_width "$value") <= width)); then
+        printf '%s' "$value"
+        return 0
+    fi
+    if ((width < 2)); then
+        if ((width == 1)); then
+            printf '…'
+        fi
+        return 0
+    fi
+    while ((${#value} > 0)); do
+        char="${value:0:1}"
+        if (($(display_width "$out$char…") > width)); then
+            break
+        fi
+        out+="$char"
+        value="${value:1}"
+    done
+    printf '%s…' "$out"
+}
+
+# Print one table row. Arguments are width/value pairs; a negative width
+# right-aligns the value. Padding uses the display width, so wide characters
+# do not shift the borders; a value wider than its column is truncated.
+table_row() {
+    local line='│' width value padding
+    while (($# > 0)); do
+        width="$1"
+        value="$2"
+        shift 2
+        if [[ $width == -* ]]; then
+            padding=$((${width#-} - $(display_width "$value")))
+            if ((padding < 0)); then
+                padding=0
+            fi
+            line+=" $(repeat_char ' ' "$padding")$value │"
+        else
+            value="$(truncate_columns "$value" "$width")"
+            padding=$((width - $(display_width "$value")))
+            if ((padding < 0)); then
+                padding=0
+            fi
+            line+=" $value$(repeat_char ' ' "$padding") │"
+        fi
+    done
+    printf '%s\n' "$line"
+}
+
+# Wrap text to a maximum display width, breaking on spaces when possible and
+# hard-splitting a single word that is longer than the width. `fold` counts
+# characters, not columns, so it cannot be used with wide characters.
+fold_columns() {
+    local text="$1" width="$2"
+    local -a words=()
+    local line='' word candidate chunk char
+    read -r -a words <<<"$text"
+    if [[ ${#words[@]} -eq 0 ]]; then
+        # An empty text still occupies one (empty) line.
+        printf '\n'
+        return 0
+    fi
+    for word in "${words[@]}"; do
+        if [[ -z $line ]]; then
+            candidate="$word"
+        else
+            candidate="$line $word"
+        fi
+        if (($(display_width "$candidate") <= width)); then
+            line="$candidate"
+            continue
+        fi
+        if [[ -n $line ]]; then
+            printf '%s\n' "$line"
+            line=''
+        fi
+        # Hard-split a word that does not fit on a line by itself.
+        chunk=''
+        while (($(display_width "$word") > width)); do
+            chunk=''
+            while ((${#word} > 0)); do
+                char="${word:0:1}"
+                if (($(display_width "$chunk$char") > width)); then
+                    break
+                fi
+                chunk+="$char"
+                word="${word:1}"
+            done
+            printf '%s\n' "$chunk"
+        done
+        line="$word"
+    done
+    if [[ -n $line ]]; then
+        printf '%s\n' "$line"
+    fi
+}
+
+# Wrap a URL to a maximum display width, preferring to break after a "/" so
+# the path stays readable. A single segment wider than the column is
+# hard-split.
+fold_url() {
+    local url="$1" width="$2"
+    local -a pieces=()
+    local line='' segment candidate index
+    while [[ -n $url ]]; do
+        segment="${url%%/*}"
+        if [[ $segment != "$url" ]]; then
+            segment+='/'
+            url="${url#*/}"
+        else
+            url=''
+        fi
+        candidate="$line$segment"
+        if (($(display_width "$candidate") <= width)); then
+            line="$candidate"
+            continue
+        fi
+        if [[ -n $line ]]; then
+            printf '%s\n' "$line"
+            line=''
+        fi
+        if (($(display_width "$segment") > width)); then
+            pieces=()
+            mapfile -t pieces < <(fold_columns "$segment" "$width")
+            for ((index = 0; index < ${#pieces[@]} - 1; index++)); do
+                printf '%s\n' "${pieces[index]}"
+            done
+            line="${pieces[${#pieces[@]} - 1]}"
+        else
+            line="$segment"
+        fi
+    done
+    if [[ -n $line ]]; then
+        printf '%s\n' "$line"
+    fi
+}
+
+# Search Docker Hub and print the results sorted by official status and star
+# count. Uses the `docker search` command (docker is already a requirement).
+handle_locenv_search() {
+    local term="${1:-}"
+    local official stars name description url
+    local -a names=() star_counts=() descriptions=() urls=()
+    local -a description_lines=() url_lines=()
+    local name_width=4 stars_width=5 url_width=3 description_width
+    local terminal_width max_name_width available_width table_width index line row_count
+
+    if [[ $term == -h || $term == --help ]]; then
+        subcommand_usage search
+    fi
+
+    if [[ -z $term ]]; then
+        error 'locenv search requires a search term.'
+    fi
+
+    # The `|` separator (not a tab) is required: IsOfficial is empty for
+    # non-official images, and bash `read` strips leading IFS whitespace,
+    # which would shift all the fields.
+    while IFS='|' read -r official stars name description; do
+        # Official images live at hub.docker.com/_/<name>; community
+        # images at hub.docker.com/r/<namespace>/<name>. The scheme is
+        # dropped from the display so the URL fits in its column.
+        if [[ -n $official || $name != */* ]]; then
+            url="hub.docker.com/_/${name##*/}"
+            name="$name${official:+ [official]}"
+        else
+            url="hub.docker.com/r/$name"
+        fi
+        names+=("$name")
+        star_counts+=("$stars")
+        descriptions+=("$description")
+        urls+=("$url")
+    done < <(docker search --no-trunc --limit 25 \
+        --format '{{.IsOfficial}}|{{.StarCount}}|{{.Name}}|{{.Description}}' \
+        "$term" | sort -t'|' -k1,1r -k2,2nr)
+
+    if [[ ${#names[@]} -eq 0 ]]; then
+        printf 'No results for "%s".\n' "$term"
+        return 0
+    fi
+
+    for index in "${!names[@]}"; do
+        if (($(display_width "${names[index]}") > name_width)); then
+            name_width=$(display_width "${names[index]}")
+        fi
+        if ((${#star_counts[index]} > stars_width)); then
+            stars_width=${#star_counts[index]}
+        fi
+        if (($(display_width "${urls[index]}") > url_width)); then
+            url_width=$(display_width "${urls[index]}")
+        fi
+    done
+
+    # Fit the table in the terminal: the description column takes the
+    # remaining space, with a floor so the table stays readable. COLUMNS is
+    # usually a shell variable, not exported, so a real terminal is asked
+    # directly first.
+    terminal_width=''
+    if [[ -t 1 ]]; then
+        terminal_width="$(tput cols 2>/dev/null || true)"
+    fi
+    if [[ ! $terminal_width =~ ^[0-9]+$ ]]; then
+        terminal_width="${COLUMNS:-}"
+    fi
+    if [[ ! $terminal_width =~ ^[0-9]+$ ]]; then
+        terminal_width=100
+    fi
+    if ((terminal_width < 70)); then
+        terminal_width=70
+    fi
+
+    # A very long image name would squeeze every other column: cap it at
+    # half the terminal and let table_row truncate the few names that do
+    # not fit.
+    max_name_width=$((terminal_width / 2))
+    if ((name_width > max_name_width)); then
+        name_width=$max_name_width
+    fi
+
+    # Space left for the two text columns after the fixed ones and the
+    # borders (5 borders + 2 padding per column = 13).
+    available_width=$((terminal_width - name_width - stars_width - 13))
+
+    # The URL column takes its natural width, capped at half the available
+    # space so the description keeps room to breathe.
+    if ((url_width > available_width / 2)); then
+        url_width=$((available_width / 2))
+    fi
+    if ((url_width < 12)); then
+        url_width=12
+    fi
+
+    description_width=$((available_width - url_width))
+    if ((description_width < 12)); then
+        # Keep the DESCRIPTION header readable by shrinking the URL column.
+        description_width=12
+        url_width=$((available_width - description_width))
+        if ((url_width < 12)); then
+            url_width=12
+        fi
+    fi
+
+    # The minimum widths may still overflow a very narrow terminal: take the
+    # excess from the name column, which table_row truncates.
+    table_width=$((name_width + stars_width + description_width + url_width + 13))
+    if ((table_width > terminal_width)); then
+        name_width=$((name_width - (table_width - terminal_width)))
+        if ((name_width < 8)); then
+            name_width=8
+        fi
+    fi
+
+    table_rule '┌' '┬' '┐' "$name_width" "$stars_width" "$description_width" "$url_width"
+    table_row "$name_width" 'NAME' "-$stars_width" 'STARS' "$description_width" 'DESCRIPTION' "$url_width" 'URL'
+    table_rule '├' '┼' '┤' "$name_width" "$stars_width" "$description_width" "$url_width"
+
+    for index in "${!names[@]}"; do
+        description_lines=()
+        url_lines=()
+        mapfile -t description_lines < <(fold_columns "${descriptions[index]}" "$description_width")
+        mapfile -t url_lines < <(fold_url "${urls[index]}" "$url_width")
+        row_count=${#description_lines[@]}
+        if ((${#url_lines[@]} > row_count)); then
+            row_count=${#url_lines[@]}
+        fi
+        for ((line = 0; line < row_count; line++)); do
+            if ((line == 0)); then
+                table_row "$name_width" "${names[index]}" "-$stars_width" "${star_counts[index]}" \
+                    "$description_width" "${description_lines[line]:-}" "$url_width" "${url_lines[line]:-}"
+            else
+                table_row "$name_width" '' "-$stars_width" '' \
+                    "$description_width" "${description_lines[line]:-}" "$url_width" "${url_lines[line]:-}"
+            fi
+        done
+    done
+
+    table_rule '└' '┴' '┘' "$name_width" "$stars_width" "$description_width" "$url_width"
+}
+
+# Extract the command name from an image reference of the form
+# "NAME[:TAG]", "NAMESPACE/NAME[:TAG]" or "registry:port/NAME[:TAG]": the
+# command is the last path segment without its tag or digest.
+command_name_from_image() {
+    local image="$1" candidate
+    candidate="${image%%@*}"
+    candidate="${candidate##*/}"
+    candidate="${candidate%%:*}"
+    if [[ ! $candidate =~ ^[a-z][a-z0-9_-]*$ ]]; then
+        return 1
+    fi
+    printf '%s\n' "$candidate"
+}
+
+# Split "php:8.4-alpine" into command name and image reference: the
+# command is the last path segment of the image, without its tag or digest
+# ("team/helmctl:1.2.3" -> helmctl), so namespace names are accepted as
+# long as they end in a valid command name.
+custom_image_split() {
+    local argument="$1" name tag
+    if [[ $argument == *@* ]]; then
+        error "locenv add: digests are not supported in the short form: $argument. Use: locenv add NAME --image IMAGE."
+    fi
+    name="${argument%%:*}"
+    tag="${argument#*:}"
+    name="${name##*/}"
+    if [[ $name == "$argument" ]]; then
+        # No tag: creating a tool pointing at an unpinned image would be a
+        # silent surprise, so the short form requires a tag.
+        error "locenv add: $name is not in the registry. Give an image with a tag: locenv add ${name}:IMAGE_TAG."
+    fi
+    if [[ ! $name =~ ^[a-z][a-z0-9_-]*$ ]]; then
+        error "locenv add: '$name' is not a valid command name (from $argument)."
+    fi
+    [[ $tag == *:* ]] && error "locenv add: ambiguous image reference: $argument. Use: locenv add ${name} --image '$argument'."
+    IMAGE_NAME="$name"
+    IMAGE_REF="$argument"
+}
+
+handle_locenv_add() {
+    local -a arguments=("$@")
+    local -a requested=()
+    local -a available=()
+    local -a pin_names=() pin_images=()
+    local argument tool_name tool_command destination shim_content temporary_file
+    local index name image_ref
+
+    # Pre-parse: only --image is an option; everything else is a tool name,
+    # either plain (registry/project tools) or NAME:TAG (custom form).
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        case "$argument" in
+        -h | --help)
+            subcommand_usage add
+            ;;
+        --image)
+            ((index > 0 && index + 1 < ${#arguments[@]})) || error 'use locenv add NAME --image IMAGE (the name must come first).'
+            name="${arguments[index - 1]}"
+            [[ $name != -* ]] || error 'use locenv add NAME --image IMAGE (the name must come first).'
+            # The name may already have been queued as a plain tool when it
+            # is a registry tool (locenv add php --image ...): move it out
+            # of the plain list, otherwise it would be processed twice.
+            if [[ ${requested[${#requested[@]} - 1]:-} == "$name" ]]; then
+                unset 'requested[${#requested[@]} - 1]'
+            fi
+            pin_names+=("$name")
+            pin_images+=("${arguments[index + 1]}")
+            index=$((index + 1))
+            ;;
+        --image=*)
+            ((index > 0)) || error 'use locenv add NAME --image=IMAGE (the name must come first).'
+            name="${arguments[index - 1]}"
+            [[ $name != -* ]] || error 'use locenv add NAME --image=IMAGE (the name must come first).'
+            if [[ ${requested[${#requested[@]} - 1]:-} == "$name" ]]; then
+                unset 'requested[${#requested[@]} - 1]'
+            fi
+            pin_names+=("$name")
+            pin_images+=("${argument#*=}")
+            ;;
+        -*)
+            error "unknown locenv add option: $argument"
+            ;;
+        *)
+            if [[ $argument == *:* ]]; then
+                custom_image_split "$argument"
+                pin_names+=("$IMAGE_NAME")
+                pin_images+=("$IMAGE_REF")
+            else
+                requested+=("$argument")
+            fi
+            ;;
+        esac
+    done
+
+    if [[ ${#requested[@]} -eq 0 && ${#pin_names[@]} -eq 0 ]]; then
+        error 'locenv add requires at least one tool name.'
+    fi
+
+    for tool_name in $(locenv_all_tools); do
+        available+=("$tool_name")
+    done
+
+    # Plain names must exist as registry or project tools.
+    for tool_name in "${requested[@]}"; do
+        if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
+            error "unknown tool: $tool_name. Available tools: ${available[*]}. For a tool that is not registered use: locenv add ${tool_name}:IMAGE_TAG."
+        fi
+    done
+
+    # Explicit images (NAME:IMAGE or NAME --image IMAGE):
+    # - name already defined (registry, project or custom): pin the image;
+    # - name unknown: define a new custom tool with one command.
+    local was_defined
+    for ((index = 0; index < ${#pin_names[@]}; index++)); do
+        name="${pin_names[index]}"
+        image_ref="${pin_images[index]}"
+        [[ $image_ref =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "invalid image '$image_ref'."
+        was_defined=''
+        if declare -F "locenv_tool_${name}" >/dev/null; then
+            was_defined=1
+            "locenv_tool_${name}"
+            printf 'locenv: pinning %s to %s (saved in %s)\n' "$name" "$image_ref" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+        else
+            TOOL_NAME="$name"
+            TOOL_COMMANDS=("$name")
+            TOOL_CONTAINER_COMMAND=''
+            TOOL_ENTRYPOINT=''
+            TOOL_USER='host'
+            TOOL_ENV=()
+            TOOL_MOUNTS=()
+            TOOL_CACHE_NAME=''
+            TOOL_CACHE_MOUNT=''
+            TOOL_CACHE_ENV=()
+            TOOL_SERVER_TRIGGER=''
+            TOOL_SERVER_ENGINE=''
+            TOOL_SERVER_ADAPTERS=()
+            TOOL_HOOKS=()
+            TOOL_RUN=()
+            printf 'locenv: defining %s from %s (saved in %s)\n' "$name" "$image_ref" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+        fi
+        TOOL_IMAGE="$image_ref"
+        if [[ -n $was_defined ]]; then
+            custom_tool_snapshot "$name"
+        else
+            custom_tool_snapshot "$name" override-only
+        fi
+        eval "locenv_tool_${name}() { locenv_replay_custom '$name' \"\$@\"; }"
+        requested+=("$name")
+    done
+
+    # Re-parse the file just written so PIN_* covers every custom tool with
+    # the section indexes the parser produced.
+    PIN_SECTIONS=()
+    PIN_INDEX=()
+    LOCENV_CUSTOM_DEFINED=()
+    load_custom_tools
+
+    mkdir -p "$HOME/.local/bin"
+
+    for tool_name in "${requested[@]}"; do
+        "locenv_tool_${tool_name}"
+        for tool_command in "${TOOL_COMMANDS[@]}"; do
+            destination="$HOME/.local/bin/$tool_command"
+
+            if [[ -e $destination || -L $destination ]]; then
+                if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
+                    printf 'locenv: shim already installed, updating: %s\n' "$destination"
+                else
+                    printf 'locenv: refusing to overwrite existing file: %s\n' "$destination" >&2
+                    continue
+                fi
+            else
+                printf 'locenv: installing shim: %s\n' "$destination"
+            fi
+
+            shim_content="$(locenv_shim_template)"
+            temporary_file="$(mktemp "${destination}.XXXXXX")"
+            printf '%s\n' "$shim_content" >"$temporary_file"
+            chmod 755 "$temporary_file"
+            mv -f "$temporary_file" "$destination"
+        done
+    done
+}
+
+# Remove a tool: remove its shims, derived images, base image and cache bucket.
+# A shared resource is removed only when no remaining tool uses it. Project
+# files (.locenv.ini, .locenv.sh, .locenv.lock) are never touched.
+handle_locenv_remove() {
+    local -a arguments=("$@")
+    local -a requested=() removed=() available=()
+    local -a remaining_images=() remaining_names=() remaining_caches=()
+    local -a actions=() notes=()
+    local all=false dry_run=false argument tool_name tool_command destination
+    local image_id image_name running cache_dir keep pinned
+
+    for argument in "${arguments[@]}"; do
+        case "$argument" in
+        --all) all=true ;;
+        --dry-run | -n) dry_run=true ;;
+        -h | --help)
+            subcommand_usage remove
+            ;;
+        -*)
+            error "unknown locenv remove option: $argument"
+            ;;
+        *)
+            requested+=("$argument")
+            ;;
+        esac
+    done
+
+    if [[ $all != true && ${#requested[@]} -eq 0 ]]; then
+        error 'locenv remove requires at least one tool name (or --all).'
+    fi
+
+    for tool_name in $(locenv_all_tools); do
+        available+=("$tool_name")
+        if [[ $all == true ]]; then
+            removed+=("$tool_name")
+        fi
+    done
+
+    if [[ $all != true ]]; then
+        for tool_name in "${requested[@]}"; do
+            if ! declare -F "locenv_tool_${tool_name}" >/dev/null; then
+                error "unknown tool: $tool_name. Available tools: ${available[*]}."
+            fi
+            removed+=("$tool_name")
+        done
+    fi
+
+    # Resources still used by tools that remain installed.
+    for tool_name in "${available[@]}"; do
+        keep=true
+        for argument in "${removed[@]}"; do
+            if [[ $argument == "$tool_name" ]]; then
+                keep=false
+            fi
+        done
+        if [[ $keep != true ]]; then
+            continue
+        fi
+        if declare -F "locenv_tool_${tool_name}" >/dev/null; then
+            "locenv_tool_${tool_name}"
+            remaining_images+=("$TOOL_IMAGE")
+            remaining_names+=("$TOOL_NAME")
+            if [[ -n $TOOL_CACHE_NAME ]]; then
+                remaining_caches+=("$TOOL_CACHE_NAME")
+            fi
+        fi
+    done
+
+    for tool_name in "${removed[@]}"; do
+        "locenv_tool_${tool_name}"
+
+        # Shims: only files that are locenv shims are removed.
+        for tool_command in "${TOOL_COMMANDS[@]}"; do
+            destination="$HOME/.local/bin/$tool_command"
+            if [[ -e $destination ]]; then
+                if [[ -f $destination ]] && grep -Fq '.locenv-dispatcher' "$destination" 2>/dev/null; then
+                    actions+=("shim:$destination")
+                else
+                    notes+=("shim: $destination is not a locenv shim; skipped.")
+                fi
+            fi
+        done
+
+        # Custom definition: a tool defined by "locenv add NAME:IMAGE" (or
+        # pinned with "locenv add NAME --image IMAGE") lives in the
+        # custom-tools file. Removing the tool must forget the definition
+        # too, otherwise it stays registered and keeps showing up in
+        # "locenv list --all" after its shim is gone.
+        if [[ " ${LOCENV_CUSTOM_DEFINED[*]} " == *" $tool_name "* ]]; then
+            actions+=("definition:$tool_name")
+        fi
+
+        # Cache bucket: shared buckets are kept while any tool uses them.
+        if [[ -n $TOOL_CACHE_NAME ]]; then
+            keep=true
+            for argument in "${remaining_caches[@]}"; do
+                if [[ $argument == "$TOOL_CACHE_NAME" ]]; then
+                    keep=false
+                fi
+            done
+            if [[ $keep == true ]]; then
+                cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/$TOOL_CACHE_NAME"
+                if [[ -d $cache_dir ]]; then
+                    actions+=("cache:$cache_dir")
+                fi
+            fi
+        fi
+
+        if command -v docker >/dev/null 2>&1; then
+            # Derived images (locenv/<name>:<digest>): removed only while no
+            # remaining tool shares the same canonical name.
+            keep=true
+            for argument in "${remaining_names[@]}"; do
+                if [[ $argument == "$TOOL_NAME" ]]; then
+                    keep=false
+                fi
+            done
+            if [[ $keep == true ]]; then
+                while IFS= read -r image_name; do
+                    if [[ -n $image_name ]]; then
+                        actions+=("image:$image_name")
+                    fi
+                done < <(docker images "locenv/$TOOL_NAME" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+            fi
+
+            # Base image: removed only when no remaining tool references it,
+            # no container is using it and the project lockfile does not pin
+            # it.
+            keep=true
+            for argument in "${remaining_images[@]}"; do
+                if [[ $argument == "$TOOL_IMAGE" ]]; then
+                    keep=false
+                fi
+            done
+            if [[ $keep == true ]]; then
+                pinned=false
+                if [[ -n $PROJECT_LOCKFILE ]]; then
+                    local index
+                    for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
+                        for tool_command in "${TOOL_COMMANDS[@]}"; do
+                            if [[ ${INI_SECTIONS[index]} == "$tool_command" ]]; then
+                                pinned=true
+                            fi
+                        done
+                    done
+                fi
+                if [[ $pinned == true ]]; then
+                    notes+=("image: $TOOL_IMAGE is pinned by the project lockfile; not removed.")
+                else
+                    image_id="$(docker images --format '{{.ID}}' -- "$TOOL_IMAGE" 2>/dev/null | head -1 || true)"
+                    if [[ -n $image_id ]]; then
+                        running="$(docker ps --filter ancestor="$image_id" --format '{{.ID}}' 2>/dev/null | head -1 || true)"
+                        if [[ -n $running ]]; then
+                            notes+=("image: $TOOL_IMAGE is in use by a running container; not removed.")
+                        else
+                            actions+=("image:$TOOL_IMAGE")
+                        fi
+                    fi
+                fi
+            fi
+        fi
+    done
+
+    printf 'Removing: %s\n' "${removed[*]}"
+    printf '%s\n' '-------------------------------'
+    if [[ ${#actions[@]} -eq 0 ]]; then
+        printf '%s\n' 'Nothing to remove.'
+    else
+        for argument in "${actions[@]}"; do
+            if [[ ${argument%%:*} == definition ]]; then
+                printf '  remove: definition of %s (%s)\n' "${argument#*:}" "${LOCENV_CUSTOM_TOOLS#"$HOME"/}"
+            else
+                printf '  remove: %s\n' "${argument#*:}"
+            fi
+        done
+    fi
+    for argument in "${notes[@]}"; do
+        printf '  note:   %s\n' "$argument"
+    done
+    printf '%s\n' '-------------------------------'
+
+    if [[ $dry_run == true ]]; then
+        printf '%s\n' 'Dry run: nothing was removed.'
+        exit 0
+    fi
+
+    if [[ ${#actions[@]} -eq 0 ]]; then
+        exit 0
+    fi
+
+    for argument in "${actions[@]}"; do
+        case "${argument%%:*}" in
+        shim)
+            rm -f "${argument#*:}" || true
+            ;;
+        definition)
+            custom_tool_forget "${argument#*:}"
+            ;;
+        cache)
+            rm -rf "${argument#*:}" || true
+            ;;
+        image)
+            docker rmi -f "${argument#*:}" >/dev/null 2>&1 || true
+            ;;
+        esac
+    done
+
+    printf '%s\n' 'Remove complete.'
+    printf '%s\n' 'Project files (.locenv.ini, .locenv.sh, .locenv.lock) were left untouched.'
+}
+
+handle_locenv_run() {
+    local -a arguments=("$@")
+    local index argument
+    local run_image=''
+    local run_entrypoint=''
+
+    tool_user='host'
+    tool_entrypoint=''
+    tool_env=()
+    tool_mounts=()
+    cache_name=''
+    tool_cache_mount=''
+    tool_cache_env=()
+    tool_server_trigger=''
+    tool_server_engine=''
+    # Metadata only: consumed by tool definitions, not by locenv run.
+    # shellcheck disable=SC2034
+    tool_server_adapters=()
+    tool_hooks=()
+    tool_run=()
+
+    case "${arguments[0]:-}" in
+    run) ;;
+    add)
+        handle_locenv_add "${arguments[@]:1}"
+        exit 0
+        ;;
+    list)
+        handle_locenv_list "${arguments[@]:1}"
+        exit 0
+        ;;
+    search)
+        handle_locenv_search "${arguments[@]:1}"
+        exit 0
+        ;;
+    remove)
+        handle_locenv_remove "${arguments[@]:1}"
+        exit 0
+        ;;
+    config)
+        handle_locenv_config "${arguments[@]:1}"
+        exit 0
+        ;;
+    allow)
+        handle_locenv_allow "${arguments[@]:1}"
+        exit 0
+        ;;
+    deny)
+        handle_locenv_deny "${arguments[@]:1}"
+        exit 0
+        ;;
+    lock)
+        handle_locenv_lock "${arguments[@]:1}"
+        exit 0
+        ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        error "unknown locenv subcommand: ${arguments[0]:-}. Supported: add, allow, config, deny, list, lock, remove, run, search."
+        ;;
+    esac
+
+    for ((index = 1; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+
+        case "$argument" in
+        -h | --help)
+            subcommand_usage run
+            ;;
+        --image | -i)
+            ((index + 1 < ${#arguments[@]})) || error '--image requires a value.'
+            run_image="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --image=*)
+            run_image="${argument#*=}"
+            ;;
+        --entrypoint)
+            ((index + 1 < ${#arguments[@]})) || error '--entrypoint requires a value.'
+            run_entrypoint="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --entrypoint=*)
+            run_entrypoint="${argument#*=}"
+            ;;
+        --env | -e)
+            ((index + 1 < ${#arguments[@]})) || error '--env requires a value.'
+            tool_env+=("${arguments[index + 1]}")
+            index=$((index + 1))
+            ;;
+        --env=*)
+            tool_env+=("${argument#*=}")
+            ;;
+        --mount | -m)
+            ((index + 1 < ${#arguments[@]})) || error '--mount requires a value.'
+            tool_mounts+=("${arguments[index + 1]}")
+            index=$((index + 1))
+            ;;
+        --mount=*)
+            tool_mounts+=("${argument#*=}")
+            ;;
+        --)
+            ((index + 1 < ${#arguments[@]})) || error 'locenv run requires a command after --.'
+            [[ -n $run_image ]] || error 'locenv run requires --image.'
+            [[ $run_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "Invalid image: $run_image."
+
+            image="$run_image"
+            container_command=''
+            tool_entrypoint="$run_entrypoint"
+            command_args=("${arguments[@]:index+1}")
+            return 0
+            ;;
+        *)
+            error "unknown locenv run option: $argument"
+            ;;
+        esac
+    done
+
+    error 'locenv run requires a command after --.'
+}
+
+if [[ $command_name == 'locenv' ]]; then
+    handle_locenv_run "${command_args[@]}"
+else
+    resolve_tool
+    ensure_tool_image
+fi
+
+working_dir="$PWD"
+interactive=()
+if [[ -t 0 && -t 1 ]]; then
+    interactive=(-it)
+elif [[ ! -t 0 ]]; then
+    interactive=(-i)
+fi
+
+user_options=(-u "$(id -u):$(id -g)")
+if [[ $tool_user == root ]]; then
+    user_options=()
+fi
+
+entrypoint_options=()
+if [[ -n $tool_entrypoint ]]; then
+    entrypoint_options=(--entrypoint "$tool_entrypoint")
+fi
+
+docker_options=()
+volume_options=(-v "$working_dir:$working_dir" -w "$working_dir")
+for tool_mount in "${tool_mounts[@]}"; do
+    # Warn (not block): mounting system paths is legitimate for advanced use,
+    # but a mount source of / or a system directory exposes the host to the
+    # container. The user must see it before it happens.
+    if [[ $tool_mount == /*:* && $tool_mount != "$working_dir"* ]]; then
+        case "${tool_mount%%:*}" in
+        / | /etc | /var | /usr | /bin | /sbin | /lib | /lib64 | /boot | /root | /home)
+            printf 'locenv: warning: mounting system path %s into the container.\n' "${tool_mount%%:*}" >&2
+            ;;
+        esac
+    fi
+    volume_options+=(-v "$tool_mount")
+done
+environment_options=(-e SHELL=/bin/sh -e HOME=/tmp)
+for tool_env_pair in "${tool_env[@]}"; do
+    environment_options+=(-e "$tool_env_pair")
+done
+
+if [[ -n $cache_name ]]; then
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/$cache_name"
+    mkdir -p "$cache_dir"
+
+    volume_options+=(-v "$cache_dir:$tool_cache_mount")
+    for cache_env in "${tool_cache_env[@]}"; do
+        environment_options+=(-e "$cache_env")
+    done
+fi
+
+add_publish() {
+    local mapping="$1"
+    local host_port
+    local container_port
+
+    if [[ $mapping =~ ^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$ ]]; then
+        host_port="${mapping%%:*}"
+        container_port="${mapping##*:}"
+    elif [[ $mapping =~ ^[1-9][0-9]{0,4}$ ]]; then
+        host_port="$mapping"
+        container_port="$mapping"
+    else
+        error "Invalid port mapping: $mapping. Use PORT or HOST_PORT:CONTAINER_PORT."
+    fi
+
+    if ((host_port > 65535 || container_port > 65535)); then
+        error 'Port values must be between 1 and 65535.'
+    fi
+
+    docker_options+=(-p "127.0.0.1:$host_port:$container_port")
+}
+
+for ((index = 0; index < ${#wrapper_options[@]}; index++)); do
+    case "${wrapper_options[index]}" in
+    --locenv-root)
+        user_options=()
+        ;;
+    --locenv-port)
+        ((index + 1 < ${#wrapper_options[@]})) || error '--locenv-port requires a value.'
+        add_publish "${wrapper_options[index + 1]}"
+        index=$((index + 1))
+        ;;
+    esac
+done
+
+is_valid_port() {
+    local port="$1"
+    [[ $port =~ ^[0-9]+$ ]] && ((port >= 1 && port <= 65535))
+}
+
+is_loopback_host() {
+    case "$1" in
+    '' | localhost | 127.* | ::1 | \[::1\]) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+parse_endpoint() {
+    local endpoint="$1"
+    ENDPOINT_HOST=''
+    ENDPOINT_PORT=''
+
+    case "$endpoint" in
+    tcp://* | http://* | https://*) endpoint="${endpoint#*://}" ;;
+    esac
+
+    if [[ $endpoint =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
+        ENDPOINT_HOST="${BASH_REMATCH[1]}"
+        ENDPOINT_PORT="${BASH_REMATCH[2]}"
+    elif [[ $endpoint =~ ^([^:]+):([0-9]+)$ ]]; then
+        ENDPOINT_HOST="${BASH_REMATCH[1]}"
+        ENDPOINT_PORT="${BASH_REMATCH[2]}"
+    elif [[ $endpoint =~ ^:([0-9]+)$|^([0-9]+)$ ]]; then
+        ENDPOINT_PORT="${BASH_REMATCH[1]:-${BASH_REMATCH[2]}}"
+    else
+        return 1
+    fi
+
+    is_valid_port "$ENDPOINT_PORT"
+}
+
+normalize_host() {
+    if is_loopback_host "$1"; then
+        printf '%s\n' '0.0.0.0'
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+ensure_publish_for_port() {
+    if [[ $publish_requested == false ]]; then
+        add_publish "$1"
+        publish_requested=true
+    fi
+}
+
+append_server_args() {
+    if [[ $command_name == npm && ${command_args[0]:-} =~ ^(run|run-script|start)$ ]]; then
+        if ! printf '%s\n' "${command_args[@]}" | grep -Fqx -- '--'; then
+            command_args=("${command_args[0]}" "${command_args[1]:-}" -- "${command_args[@]:2}")
+        fi
+    fi
+    command_args+=("$@")
+}
+
+set_adapter_spec() {
+    ADAPTER_HOST_LONG=''
+    ADAPTER_HOST_SHORT=''
+    ADAPTER_PORT_LONG=''
+    ADAPTER_PORT_SHORT=''
+    ADAPTER_SERVER_PORT=''
+
+    # Custom adapters (defined in the configuration files) win over the
+    # built-in table.
+    if declare -F locenv_custom_adapter_spec >/dev/null &&
+        locenv_custom_adapter_spec "$ADAPTER"; then
+        :
+    else
+        locenv_adapter_spec "$ADAPTER" || return 1
+    fi
+
+    # The effective port starts as the adapter default and may be
+    # overridden by the command arguments (extract_port_from_args,
+    # normalize_standard_server_options, normalize_listen_options).
+    SERVER_PORT="$ADAPTER_SERVER_PORT"
+}
+
+extract_port_from_args() {
+    local -a arguments=("$@")
+    local index argument value
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        if [[ $argument == "$ADAPTER_PORT_LONG" || (-n $ADAPTER_PORT_SHORT && $argument == "$ADAPTER_PORT_SHORT") ]]; then
+            value="${arguments[index + 1]:-}"
+            is_valid_port "$value" && SERVER_PORT="$value"
+        elif [[ -n $ADAPTER_PORT_LONG && $argument == "$ADAPTER_PORT_LONG"=* ]]; then
+            value="${argument#*=}"
+            is_valid_port "$value" && SERVER_PORT="$value"
+        fi
+    done
+}
+
+normalize_standard_server_options() {
+    local -a arguments=("${command_args[@]}")
+    local index argument value normalized_host
+    local has_host=false
+    local has_port=false
+
+    [[ -n $ADAPTER_HOST_LONG && -n $ADAPTER_PORT_LONG ]] || error "Adapter $ADAPTER does not support standard host/port options."
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        if [[ $argument == "$ADAPTER_HOST_LONG" || (-n $ADAPTER_HOST_SHORT && $argument == "$ADAPTER_HOST_SHORT") ]]; then
+            has_host=true
+            value="${arguments[index + 1]:-}"
+            [[ -n $value && $value != -* ]] && command_args[index + 1]="$(normalize_host "$value")"
+        elif [[ $argument == "$ADAPTER_HOST_LONG"=* ]]; then
+            normalized_host="$(normalize_host "${argument#*=}")"
+            command_args[index]="$ADAPTER_HOST_LONG=$normalized_host"
+            has_host=true
+        elif [[ $argument == "$ADAPTER_PORT_LONG" || (-n $ADAPTER_PORT_SHORT && $argument == "$ADAPTER_PORT_SHORT") ]]; then
+            has_port=true
+            value="${arguments[index + 1]:-}"
+            is_valid_port "$value" && SERVER_PORT="$value"
+        elif [[ $argument == "$ADAPTER_PORT_LONG"=* ]]; then
+            has_port=true
+            value="${argument#*=}"
+            is_valid_port "$value" && SERVER_PORT="$value"
+        fi
+    done
+
+    is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
+    ensure_publish_for_port "$SERVER_PORT"
+    [[ $has_host == true ]] || append_server_args "$ADAPTER_HOST_LONG" '0.0.0.0'
+    [[ $has_port == true ]] || append_server_args "$ADAPTER_PORT_LONG" "$SERVER_PORT"
+    if [[ $ADAPTER == react-scripts ]]; then
+        environment_options+=(-e HOST=0.0.0.0 -e PORT="$SERVER_PORT")
+    fi
+    return 0
+}
+
+normalize_listen_options() {
+    local -a arguments=("${command_args[@]}")
+    local index argument value normalized_endpoint
+    local has_listen=false
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        if [[ $argument == '-l' || $argument == '--listen' ]]; then
+            has_listen=true
+            value="${arguments[index + 1]:-}"
+            if parse_endpoint "$value"; then
+                ensure_publish_for_port "$ENDPOINT_PORT"
+                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                command_args[index + 1]="$normalized_endpoint"
+                SERVER_PORT="$ENDPOINT_PORT"
+            fi
+        elif [[ $argument == '--listen='* ]]; then
+            has_listen=true
+            if parse_endpoint "${argument#*=}"; then
+                ensure_publish_for_port "$ENDPOINT_PORT"
+                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                command_args[index]="--listen=$normalized_endpoint"
+                SERVER_PORT="$ENDPOINT_PORT"
+            fi
+        fi
+    done
+
+    if [[ $has_listen == false ]]; then
+        is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
+        ensure_publish_for_port "$SERVER_PORT"
+        append_server_args '--listen' "0.0.0.0:$SERVER_PORT"
+    fi
+}
+
+adapt_server_endpoint() {
+    local trigger="$1"
+    local -a arguments=("${command_args[@]}")
+    local index argument endpoint normalized_endpoint
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        if [[ $argument == "$trigger" ]]; then
+            endpoint="${arguments[index + 1]:-}"
+            if parse_endpoint "$endpoint"; then
+                ensure_publish_for_port "$ENDPOINT_PORT"
+                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                command_args[index + 1]="$normalized_endpoint"
+            fi
+            return 0
+        elif [[ $argument == "$trigger"* && $argument != "$trigger" ]]; then
+            endpoint="${argument#"$trigger"}"
+            if parse_endpoint "$endpoint"; then
+                ensure_publish_for_port "$ENDPOINT_PORT"
+                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                command_args[index]="$trigger$normalized_endpoint"
+            fi
+            return 0
+        fi
+    done
+}
+
+detect_adapter_in_args() {
+    local -a arguments=("$@")
+    local index subcommand base argument
+    ADAPTER=''
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        base="${argument##*/}"
+        base="${base%.js}"
+        base="${base%.cjs}"
+        base="${base%.mjs}"
+
+        case "$base" in
+        vite)
+            subcommand="${arguments[index + 1]:-}"
+            [[ $subcommand == build ]] && continue
+            [[ $subcommand == preview ]] && ADAPTER='vite-preview' || ADAPTER='vite'
+            return 0
+            ;;
+        next)
+            for ((subcommand = index + 1; subcommand < ${#arguments[@]}; subcommand++)); do
+                [[ ${arguments[subcommand]} == dev || ${arguments[subcommand]} == start ]] && ADAPTER='next' && return 0
+            done
+            ;;
+        ng)
+            [[ ${arguments[index + 1]:-} == serve ]] && ADAPTER='angular' && return 0
+            ;;
+        webpack | webpack-dev-server | rspack)
+            if [[ $base == webpack || $base == rspack ]]; then
+                [[ ${arguments[index + 1]:-} != serve ]] && continue
+            fi
+            ADAPTER="$base"
+            return 0
+            ;;
+        parcel)
+            [[ ${arguments[index + 1]:-} == build ]] && continue
+            ADAPTER='parcel'
+            return 0
+            ;;
+        storybook)
+            [[ ${arguments[index + 1]:-} == dev || ${arguments[index + 1]:-} == start ]] && ADAPTER='storybook' && return 0
+            ;;
+        astro)
+            [[ ${arguments[index + 1]:-} == dev || ${arguments[index + 1]:-} == preview ]] && ADAPTER='astro' && return 0
+            ;;
+        nuxt)
+            [[ ${arguments[index + 1]:-} == dev || ${arguments[index + 1]:-} == start || ${arguments[index + 1]:-} == preview ]] && ADAPTER='nuxt' && return 0
+            ;;
+        vue-cli-service)
+            [[ ${arguments[index + 1]:-} == serve ]] && ADAPTER='vue-cli-service' && return 0
+            ;;
+        react-scripts)
+            [[ ${arguments[index + 1]:-} == start ]] && ADAPTER='react-scripts' && return 0
+            ;;
+        docusaurus)
+            [[ ${arguments[index + 1]:-} == start || ${arguments[index + 1]:-} == serve ]] && ADAPTER='docusaurus' && return 0
+            ;;
+        wrangler)
+            [[ ${arguments[index + 1]:-} == dev ]] && ADAPTER='wrangler' && return 0
+            ;;
+        serve)
+            ADAPTER='serve'
+            return 0
+            ;;
+        http-server)
+            ADAPTER='http-server'
+            return 0
+            ;;
+        browser-sync)
+            [[ ${arguments[index + 1]:-} == start ]] && ADAPTER='browser-sync' && return 0
+            ;;
+        esac
+    done
+
+    return 1
+}
+
+read_package_json_script() {
+    local script_name="$1"
+    [[ -f "$working_dir/package.json" ]] || return 1
+
+    docker run --rm -v "$working_dir:/workspace:ro" -w /workspace "$image" \
+        node -e 'const fs=require("fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); const script=p.scripts?.[process.argv[1]]; if (script) process.stdout.write(script);' \
+        "$script_name" 2>/dev/null
+}
+
+detect_package_json_adapter() {
+    local script_name script_text
+    local -a script_arguments=()
+
+    case "${command_args[0]:-}" in
+    run | run-script) script_name="${command_args[1]:-}" ;;
+    start) script_name='start' ;;
+    exec | x)
+        detect_adapter_in_args "${command_args[@]:1}" || true
+        return 0
+        ;;
+    *) return 0 ;;
+    esac
+
+    [[ -n ${script_name:-} ]] || return 0
+    script_text="$(read_package_json_script "$script_name" || true)"
+    [[ -n $script_text ]] || return 0
+
+    read -r -a script_arguments <<<"$script_text"
+    detect_adapter_in_args "${script_arguments[@]}" || true
+    [[ -n $ADAPTER ]] || return 0
+    set_adapter_spec
+    extract_port_from_args "${script_arguments[@]}"
+}
+
+ADAPTER=''
+# Effective server port: starts as the adapter default (ADAPTER_SERVER_PORT,
+# set by set_adapter_spec) and is overridden when the command arguments
+# carry an explicit port.
+SERVER_PORT=''
+
+run_tool_hooks() {
+    local hook_entry hook_command hook_function
+
+    for hook_entry in "${tool_hooks[@]}"; do
+        hook_command="${hook_entry%%=*}"
+        hook_function="${hook_entry#*=}"
+        [[ $hook_command == "$command_name" ]] || continue
+        if declare -F "$hook_function" >/dev/null; then
+            "$hook_function" "${command_args[@]}" || true
+        else
+            error "tool hook not found: $hook_function"
+        fi
+    done
+}
+
+if [[ -n $tool_server_trigger ]]; then
+    case "$tool_server_engine" in
+    endpoint) adapt_server_endpoint "$tool_server_trigger" ;;
+    *) error "unsupported server engine: $tool_server_engine" ;;
+    esac
+fi
+
+run_tool_hooks
+
+if [[ -n $ADAPTER ]]; then
+    set_adapter_spec
+    if [[ $ADAPTER == serve ]]; then
+        normalize_listen_options
+    else
+        normalize_standard_server_options
+    fi
+fi
+
+run_command=()
+if [[ -n $container_command ]]; then
+    run_command+=("$container_command")
+fi
+run_command+=("${command_args[@]}")
+
+exec docker run --rm \
+    "${interactive[@]}" \
+    "${user_options[@]}" \
+    "${entrypoint_options[@]}" \
+    "${docker_options[@]}" \
+    "${volume_options[@]}" \
+    "${environment_options[@]}" \
+    "$image" \
+    "${run_command[@]}"

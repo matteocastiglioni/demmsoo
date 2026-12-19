@@ -2,119 +2,224 @@
 
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-if [[ -z "${HOME:-}" ]]; then
+if [[ -z ${HOME:-} ]]; then
     printf '%s\n' 'Error: HOME is not set.' >&2
     exit 1
 fi
 
 BIN_PATH="$HOME/.local/bin"
-ENV_FILE="$SCRIPT_DIR/.env"
-
-PHP_VERSION="${PHP_VERSION:-8.4-alpine}"
-NODE_VERSION="${NODE_VERSION:-22-alpine}"
-COMPOSER_VERSION="${COMPOSER_VERSION:-2}"
-IMAGE_TAG="${IMAGE_TAG:-1.0}"
 
 FORCE=false
-NO_CACHE=false
+UNINSTALL=false
 
 usage() {
     cat <<'EOF'
 Usage: ./build.sh [OPTIONS]
 
-Build the Docker images and install the command shims.
+Install or remove the locenv command. LocEnv runs developer tools
+(PHP, Node.js, Composer, ...) inside Docker containers, so nothing has
+to be installed on your machine.
+
+Installation writes only three small files into ~/.local/bin and adds
+that directory to your PATH. No tool is preinstalled: run "locenv add php"
+when you need one, and its official image is downloaded on first use.
 
 Options:
-  --force       Overwrite existing dispatcher and shims without prompting.
-  --no-cache    Build images without using the Docker build cache.
-  -h, --help    Show this help.
+  --install       Install locenv (default when no option is given).
+  --uninstall     Remove locenv and everything it installed: tool
+                  commands, PATH entry and caches.
+  --images        With --uninstall: also delete the tool images
+                  downloaded from Docker Hub. Images in use by a running
+                  container are kept.
+  --config        With --uninstall: also delete your settings stored in
+                  ~/.config/locenv.
+  --force         Reinstall without asking for confirmation.
+  --dry-run       With --uninstall: only show what would be removed.
+  -h, --help      Show this help.
 EOF
 }
 
 for argument in "$@"; do
     case "$argument" in
-        --force)
-            FORCE=true
-            ;;
-        --no-cache)
-            NO_CACHE=true
-            ;;
-        -h|--help)
-            usage
-            exit 0
-            ;;
-        *)
-            printf 'Error: unknown option: %s\n\n' "$argument" >&2
-            usage >&2
-            exit 2
-            ;;
+    --install) ;;
+    --uninstall)
+        UNINSTALL=true
+        ;;
+    --images)
+        UNINSTALL_IMAGES=true
+        ;;
+    --config)
+        UNINSTALL_CONFIG=true
+        ;;
+    --force)
+        FORCE=true
+        ;;
+    --dry-run)
+        DRY_RUN=true
+        ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        printf 'Error: unknown option: %s\n\n' "$argument" >&2
+        usage >&2
+        exit 2
+        ;;
     esac
 done
 
-read_env_value() {
-    local key="$1"
-    local line name value
+if [[ $UNINSTALL == true ]]; then
+    shell_name="${SHELL##*/}"
+    case "$shell_name" in
+    zsh) shell_rc="$HOME/.zshrc" ;;
+    bash) shell_rc="$HOME/.bashrc" ;;
+    *) shell_rc="$HOME/.profile" ;;
+    esac
 
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
+    BLOCK_START='# >>> locenv >>>'
+    BLOCK_END='# <<< locenv <<<'
 
-        if [[ "$line" =~ ^[[:space:]]*$ || "$line" =~ ^[[:space:]]*# ]]; then
-            continue
-        fi
+    # Removal entries use a "<kind>:<target>" prefix so the execution step
+    # knows exactly how to remove each item. Display strips the prefix.
+    removals=()
+    notes=()
 
-        if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]]; then
-            name="${BASH_REMATCH[1]}"
-            [[ "$name" == "$key" ]] || continue
-
-            value="${BASH_REMATCH[2]}"
-            value="${value#"${value%%[![:space:]]*}"}"
-            value="${value%"${value##*[![:space:]]}"}"
-
-            case "$value" in
-                \"*\")
-                    value="${value#\"}"
-                    value="${value%\"}"
-                    ;;
-                \'*\')
-                    value="${value#\'}"
-                    value="${value%\'}"
-                    ;;
-            esac
-
-            printf '%s\n' "$value"
-            return 0
-        fi
-    done < "$ENV_FILE"
-
-    return 1
-}
-
-if [[ -f "$ENV_FILE" ]]; then
-    for variable in PHP_VERSION NODE_VERSION COMPOSER_VERSION IMAGE_TAG; do
-        if value="$(read_env_value "$variable")"; then
-            printf -v "$variable" '%s' "$value"
+    # 1. Core files.
+    for f in "$BIN_PATH/locenv" "$BIN_PATH/.locenv-dispatcher" "$BIN_PATH/.locenv-tools.sh"; do
+        if [[ -f $f ]]; then
+            removals+=("file:$f")
         fi
     done
-fi
 
-for variable in PHP_VERSION NODE_VERSION COMPOSER_VERSION IMAGE_TAG; do
-    value="${!variable}"
-    if [[ -z "$value" || ! "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-        printf 'Error: %s must be a simple Docker tag without whitespace or shell metacharacters.\n' "$variable" >&2
-        exit 1
+    # 2. Tool shims: regular, non-symlink files in BIN_PATH that call the
+    #    dispatcher. Extraneous files are never touched.
+    if [[ -d $BIN_PATH ]]; then
+        while IFS= read -r -d '' f; do
+            if [[ -f $f && ! -L $f ]]; then
+                case "$f" in
+                "$BIN_PATH/locenv" | "$BIN_PATH/.locenv-dispatcher" | "$BIN_PATH/.locenv-tools.sh")
+                    continue
+                    ;;
+                esac
+                removals+=("file:$f")
+            fi
+        done < <(grep -rlZ -F "$BIN_PATH/.locenv-dispatcher" "$BIN_PATH" 2>/dev/null || true)
     fi
-done
 
-if ! command -v docker >/dev/null 2>&1; then
-    printf '%s\n' 'Error: Docker is not installed or is not available in PATH.' >&2
-    exit 1
-fi
+    # 3. PATH block in the shell rc.
+    # The single quotes below are intentional: the literal $HOME must be
+    # written to the rc file so it expands at login time.
+    # shellcheck disable=SC2016
+    if [[ -f $shell_rc ]] && grep -qF "$BLOCK_START" "$shell_rc"; then
+        removals+=("rc-block:$shell_rc")
+    elif grep -Fq 'export PATH="$HOME/.local/bin:$PATH"' "$shell_rc" 2>/dev/null; then
+        # The single quotes are intentional: the literal $HOME must be written
+        # to the rc file so it expands at login time.
+        notes+=("PATH: $shell_rc sets ~/.local/bin outside the locenv block; left untouched because other tools may depend on it.")
+    fi
 
-if ! docker info >/dev/null 2>&1; then
-    printf '%s\n' 'Error: the Docker daemon is not available.' >&2
-    exit 1
+    # 4. Docker images.
+    if command -v docker >/dev/null 2>&1; then
+        while IFS= read -r image_id; do
+            [[ -n $image_id ]] || continue
+            image_name="$(docker inspect --format '{{ index .RepoTags 0 }}' "$image_id" 2>/dev/null || true)"
+            if [[ -n $image_name ]]; then
+                running="$(docker ps --filter ancestor="$image_id" --format '{{.ID}}' | head -1 || true)"
+                if [[ -n $running ]]; then
+                    notes+=("image: $image_name is in use by a running container; kept.")
+                else
+                    removals+=("image:$image_name")
+                fi
+            fi
+        done < <(docker images --filter reference='locenv/*' --format '{{.ID}}' 2>/dev/null)
+
+        if [[ ${UNINSTALL_IMAGES:-false} == true && -f "$BIN_PATH/.locenv-tools.sh" ]]; then
+            base_images="$(grep -oE "TOOL_IMAGE='[^']+'" "$BIN_PATH/.locenv-tools.sh" 2>/dev/null | sed "s/TOOL_IMAGE='//; s/'$//" | sort -u || true)"
+            while IFS= read -r image_name; do
+                [[ -n $image_name ]] || continue
+                image_id="$(docker images --format '{{.ID}}' -- "$image_name" 2>/dev/null | head -1 || true)"
+                [[ -n $image_id ]] || continue
+                running="$(docker ps --filter ancestor="$image_id" --format '{{.ID}}' | head -1 || true)"
+                if [[ -n $running ]]; then
+                    notes+=("image: $image_name is in use by a running container; kept.")
+                else
+                    removals+=("image:$image_name")
+                fi
+            done <<<"$base_images"
+        fi
+    fi
+
+    # 5. Caches and trust store.
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv"
+    if [[ -d $cache_dir ]]; then
+        removals+=("dir:$cache_dir")
+    fi
+
+    # 6. Global config (only with --config).
+    config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/locenv"
+    if [[ ${UNINSTALL_CONFIG:-false} == true && -d $config_dir ]]; then
+        removals+=("dir:$config_dir")
+    elif [[ -d $config_dir ]]; then
+        notes+=("config: your settings in $config_dir were kept; run again with --config to remove them.")
+    fi
+
+    # Report and execute.
+    printf 'Uninstalling locenv from %s\n' "$HOME"
+    printf '%s\n' '---------------------------'
+    if [[ ${#removals[@]} -eq 0 ]]; then
+        printf '%s\n' 'Nothing found to remove.'
+    else
+        for r in "${removals[@]}"; do
+            printf '  remove: %s\n' "${r#*:}"
+        done
+    fi
+    for n in "${notes[@]}"; do
+        printf '  note:   %s\n' "$n"
+    done
+    printf '%s\n' '---------------------------'
+
+    if [[ ${DRY_RUN:-false} == true ]]; then
+        printf '%s\n' 'Dry run: nothing was removed.'
+        exit 0
+    fi
+
+    if [[ ${#removals[@]} -gt 0 ]]; then
+        if [[ $FORCE != true && -t 0 ]]; then
+            read -r -p 'Proceed with removal? (y/n) ' answer
+            case "$answer" in
+            y | Y) ;;
+            *)
+                printf '%s\n' 'Aborted.'
+                exit 0
+                ;;
+            esac
+        fi
+
+        for r in "${removals[@]}"; do
+            kind="${r%%:*}"
+            target="${r#*:}"
+            case "$kind" in
+            file)
+                rm -f "$target" || true
+                ;;
+            dir)
+                rm -rf "$target" || true
+                ;;
+            image)
+                docker rmi -f "$target" >/dev/null 2>&1 || true
+                ;;
+            rc-block)
+                sed -i "/^$BLOCK_START\$/,/^$BLOCK_END\$/d" "$target" || true
+                ;;
+            esac
+        done
+        printf '%s\n' 'Uninstall complete.'
+    fi
+
+    exit 0
 fi
 
 mkdir -p "$BIN_PATH"
@@ -123,605 +228,106 @@ should_install_file() {
     local path="$1"
     local answer
 
-    if [[ -L "$path" ]]; then
-        printf 'Refusing to overwrite symlink: %s\n' "$path" >&2
+    if [[ -L $path ]]; then
+        printf 'Error: refusing to overwrite the symlink %s\n' "$path" >&2
         return 1
     fi
 
-    if [[ "$FORCE" == true ]]; then
+    if [[ $FORCE == true ]]; then
         return 0
     fi
 
-    if [[ -e "$path" ]]; then
+    if [[ -e $path ]]; then
         if [[ ! -t 0 ]]; then
             printf 'Skipping existing file: %s\n' "$path" >&2
             return 1
         fi
 
-        read -r -p "File $path already exists. Overwrite it? (y/n) " answer
+        read -r -p "The file $path already exists. Overwrite it? [y/N] " answer
         case "$answer" in
-            y|Y)
-                return 0
-                ;;
-            *)
-                return 1
-                ;;
+        y | Y)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
         esac
     fi
 
     return 0
 }
 
-commands=(php node npm npx composer)
-selected_files=()
-
-for file in "${commands[@]}"; do
-    if should_install_file "$BIN_PATH/$file"; then
-        selected_files+=("$file")
-    fi
-done
-
-if [[ -e "$BIN_PATH/locenv" && ! -L "$BIN_PATH/locenv" ]]; then
-    rm -f "$BIN_PATH/locenv"
-fi
-
-if [[ "${#selected_files[@]}" -eq 0 ]]; then
-    printf '%s\n' 'No shims selected; nothing to do.'
+if ! should_install_file "$BIN_PATH/locenv"; then
+    printf '%s\n' 'Cancelled: nothing was installed and the existing files were left untouched.'
     exit 0
 fi
 
-build_target() {
-    local target="$1"
-    local image="${target}_local:${IMAGE_TAG}"
-    local build_options=(--pull)
-
-    if [[ "$NO_CACHE" == true ]]; then
-        build_options+=(--no-cache)
-    fi
-
-    printf 'Building %s...\n' "$image"
-    docker build "${build_options[@]}" \
-        --target "$target" \
-        --build-arg "PHP_VERSION=$PHP_VERSION" \
-        --build-arg "NODE_VERSION=$NODE_VERSION" \
-        --build-arg "COMPOSER_VERSION=$COMPOSER_VERSION" \
-        -t "$image" \
-        "$SCRIPT_DIR"
-}
-
-build_target php
-build_target node
-build_target composer
-
-DISPATCHER=$(cat <<'DISPATCHER'
-#!/usr/bin/env bash
-
-set -Eeuo pipefail
-
-SELF_NAME="${0##*/}"
-
-error() {
-    printf 'locenv: %s\n' "$*" >&2
+DISPATCHER_FILE="$SCRIPT_DIR/dispatcher.sh"
+if [[ ! -f $DISPATCHER_FILE ]]; then
+    printf 'Error: dispatcher file not found: %s\n' "$DISPATCHER_FILE" >&2
     exit 1
-}
+fi
+DISPATCHER=$(cat "$DISPATCHER_FILE")
 
-usage() {
-    cat <<'EOF'
-Usage:
-    COMMAND [WRAPPER_OPTIONS] [COMMAND_OPTIONS]
+# The curated registry is assembled from tools/core.sh plus every tool
+# definition file tools/<name>/definition.sh, in a stable order (sorted by
+# directory name). The combined text is installed as one self-contained
+# file, ~/.local/bin/.locenv-tools.sh, so the installed command never needs
+# the repository.
+REGISTRY_CORE="$SCRIPT_DIR/tools/core.sh"
+if [[ ! -f $REGISTRY_CORE ]]; then
+    printf 'Error: registry core not found: %s\n' "$REGISTRY_CORE" >&2
+    exit 1
+fi
 
-Commands:
-  php       Run PHP in Docker
-  node      Run Node.js in Docker
-  npm       Run npm in Docker
-  npx       Run npx in Docker
-  composer  Run Composer in Docker
+DEFINITION_FILES=()
+while IFS= read -r definition_file; do
+    DEFINITION_FILES+=("$definition_file")
+done < <(find "$SCRIPT_DIR/tools" -mindepth 2 -maxdepth 2 -name definition.sh -print | sort)
 
-Wrapper options:
-  --locenv-root, --ler              Run as root inside the container
-  --locenv-port PORT                Publish the same host/container port
-  --locenv-port HOST:CONTAINER      Publish different host/container ports
-    --locenv-help, --leh              Show this shim help
+if [[ ${#DEFINITION_FILES[@]} -eq 0 ]]; then
+    printf 'Error: no tool definitions found under %s/<tool>/definition.sh\n' "$SCRIPT_DIR/tools" >&2
+    exit 1
+fi
 
-Wrapper options are accepted only immediately after the shim command. Once a
-command argument is found, all remaining arguments are passed to COMMAND.
-EOF
-}
-
-case "$SELF_NAME" in
-    .locenv-dispatcher)
-        [[ $# -gt 0 ]] || error 'internal dispatcher requires a shim command.'
-        command_name="$1"
-        shift
-        ;;
-    php|node|npm|npx|composer)
-        command_name="$SELF_NAME"
-        ;;
-    *)
-        error "unknown shim name: $SELF_NAME"
-        ;;
-esac
-
-command_args=()
-wrapper_options=()
-publish_requested=false
-
-while (( $# > 0 )); do
-    if [[ "$1" == '--' ]]; then
-        shift
-        command_args+=("$@")
-        break
-    fi
-
-    case "$1" in
-        --locenv-root|--ler)
-            wrapper_options+=(--locenv-root)
-            ;;
-        --locenv-port|--lep)
-            [[ $# -ge 2 ]] || error '--locenv-port requires a value.'
-            wrapper_options+=(--locenv-port "$2")
-            publish_requested=true
-            shift
-            ;;
-        --locenv-port=*|--lep=*)
-            wrapper_options+=(--locenv-port "${1#*=}")
-            publish_requested=true
-            ;;
-        --locenv-help|--leh)
-            usage
-            exit 0
-            ;;
-        *)
-            command_args+=("$@")
-            break
-            ;;
-    esac
-
-    shift
+REGISTRY="$(cat "$REGISTRY_CORE")"
+for definition_file in "${DEFINITION_FILES[@]}"; do
+    REGISTRY+=$'\n'"$(cat "$definition_file")"
 done
 
-case "$command_name" in
-    php|node|npm|npx|composer)
-        ;;
-    *)
-        error "unsupported shim command: $command_name"
-        ;;
-esac
-
-case "$command_name" in
-    php)
-        image="php_local:__IMAGE_TAG__"
-        image_command='php'
-        cache_name=''
-        ;;
-    node)
-        image="node_local:__IMAGE_TAG__"
-        image_command='node'
-        cache_name=''
-        ;;
-    npm)
-        image="node_local:__IMAGE_TAG__"
-        image_command='npm'
-        cache_name='node'
-        ;;
-    npx)
-        image="node_local:__IMAGE_TAG__"
-        image_command='npx'
-        cache_name='node'
-        ;;
-    composer)
-        image="composer_local:__IMAGE_TAG__"
-        image_command='composer'
-        cache_name='composer'
-        ;;
-esac
-
-working_dir="$PWD"
-interactive=()
-if [[ -t 0 && -t 1 ]]; then
-    interactive=(-it)
-elif [[ ! -t 0 ]]; then
-    interactive=(-i)
+# Every shim command must resolve to exactly one tool: two definitions
+# serving the same command would silently mask each other at runtime, so a
+# duplicate is a build error, not a warning. The registry is sourced in a
+# scratch shell and each locenv_tool_* function is called to read
+# TOOL_COMMANDS.
+registry_check=$(mktemp "${TMPDIR:-/tmp}/locenv-registry.XXXXXX")
+trap 'rm -f "$registry_check"' EXIT
+printf '%s\n' "$REGISTRY" >"$registry_check"
+command_clash=$(bash -c '
+    source "$1" || exit 1
+    declare -A owner=()
+    clash=""
+    for tool in $(locenv_registry_tools); do
+        "locenv_tool_${tool}"
+        for cmd in "${TOOL_COMMANDS[@]}"; do
+            if [[ -n ${owner[$cmd]+x} && ${owner[$cmd]} != "$tool" ]]; then
+                clash="$clash $cmd(${owner[$cmd]},$tool)"
+            else
+                owner[$cmd]="$tool"
+            fi
+        done
+    done
+    printf "%s" "$clash"
+' bash "$registry_check" 2>/dev/null) || true
+if [[ -n $command_clash ]]; then
+    printf 'Error: conflicting tool definitions for:%s\n' "$command_clash" >&2
+    exit 1
 fi
+rm -f "$registry_check"
+trap - EXIT
 
-user_options=(-u "$(id -u):$(id -g)")
-docker_options=()
-volume_options=(-v "$working_dir:$working_dir" -w "$working_dir")
-environment_options=(-e SHELL=/bin/sh -e HOME=/tmp)
-
-if [[ -n "$cache_name" ]]; then
-    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/locenv/$cache_name"
-    mkdir -p "$cache_dir"
-
-    case "$cache_name" in
-        node)
-            volume_options+=(-v "$cache_dir:/tmp/npm-cache")
-            environment_options+=(-e npm_config_cache=/tmp/npm-cache)
-            ;;
-        composer)
-            volume_options+=(-v "$cache_dir:/tmp/composer-home")
-            environment_options+=(
-                -e COMPOSER_HOME=/tmp/composer-home
-                -e COMPOSER_CACHE_DIR=/tmp/composer-home/cache
-            )
-            ;;
-    esac
-fi
-
-add_publish() {
-    local mapping="$1"
-    local host_port
-    local container_port
-
-    if [[ "$mapping" =~ ^[1-9][0-9]{0,4}:[1-9][0-9]{0,4}$ ]]; then
-        host_port="${mapping%%:*}"
-        container_port="${mapping##*:}"
-    elif [[ "$mapping" =~ ^[1-9][0-9]{0,4}$ ]]; then
-        host_port="$mapping"
-        container_port="$mapping"
-    else
-        error "Invalid port mapping: $mapping. Use PORT or HOST_PORT:CONTAINER_PORT."
-    fi
-
-    if (( host_port > 65535 || container_port > 65535 )); then
-        error 'Port values must be between 1 and 65535.'
-    fi
-
-    docker_options+=(-p "127.0.0.1:$host_port:$container_port")
-}
-
-for ((index = 0; index < ${#wrapper_options[@]}; index++)); do
-    case "${wrapper_options[index]}" in
-        --locenv-root)
-            user_options=()
-            ;;
-        --locenv-port)
-            (( index + 1 < ${#wrapper_options[@]} )) || error '--locenv-port requires a value.'
-            add_publish "${wrapper_options[index + 1]}"
-            index=$((index + 1))
-            ;;
-    esac
-done
-
-is_valid_port() {
-    local port="$1"
-    [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1 && port <= 65535 ))
-}
-
-is_loopback_host() {
-    case "$1" in
-        ''|localhost|127.*|::1|\[::1\]) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-parse_endpoint() {
-    local endpoint="$1"
-    ENDPOINT_HOST=''
-    ENDPOINT_PORT=''
-
-    case "$endpoint" in
-        tcp://*|http://*|https://*) endpoint="${endpoint#*://}" ;;
-    esac
-
-    if [[ "$endpoint" =~ ^\[([^]]+)\]:([0-9]+)$ ]]; then
-        ENDPOINT_HOST="${BASH_REMATCH[1]}"
-        ENDPOINT_PORT="${BASH_REMATCH[2]}"
-    elif [[ "$endpoint" =~ ^([^:]+):([0-9]+)$ ]]; then
-        ENDPOINT_HOST="${BASH_REMATCH[1]}"
-        ENDPOINT_PORT="${BASH_REMATCH[2]}"
-    elif [[ "$endpoint" =~ ^:([0-9]+)$|^([0-9]+)$ ]]; then
-        ENDPOINT_PORT="${BASH_REMATCH[1]:-${BASH_REMATCH[2]}}"
-    else
-        return 1
-    fi
-
-    is_valid_port "$ENDPOINT_PORT"
-}
-
-normalize_host() {
-    if is_loopback_host "$1"; then
-        printf '%s\n' '0.0.0.0'
-    else
-        printf '%s\n' "$1"
-    fi
-}
-
-ensure_publish_for_port() {
-    if [[ "$publish_requested" == false ]]; then
-        add_publish "$1"
-        publish_requested=true
-    fi
-}
-
-append_server_args() {
-    if [[ "$command_name" == npm && "${command_args[0]:-}" =~ ^(run|run-script|start)$ ]]; then
-        if ! printf '%s\n' "${command_args[@]}" | grep -Fqx -- '--'; then
-            command_args=("${command_args[0]}" "${command_args[1]:-}" -- "${command_args[@]:2}")
-        fi
-    fi
-    command_args+=("$@")
-}
-
-set_adapter_spec() {
-    case "$ADAPTER" in
-        vite) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=5173 ;;
-        vite-preview) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=4173 ;;
-        next) HOST_LONG_FLAG='--hostname'; HOST_SHORT_FLAG='-H'; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG='-p'; SERVER_PORT=3000 ;;
-        angular) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=4200 ;;
-        webpack|webpack-dev-server|rspack) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=8080 ;;
-        parcel) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=1234 ;;
-        storybook) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG='-h'; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG='-p'; SERVER_PORT=6006 ;;
-        astro|nuxt|vue-cli-service|svelte-kit)
-            HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=4321
-            [[ "$ADAPTER" == nuxt ]] && SERVER_PORT=3000 || true
-            [[ "$ADAPTER" == vue-cli-service ]] && SERVER_PORT=8080 || true
-            [[ "$ADAPTER" == svelte-kit ]] && SERVER_PORT=5173 || true
-            ;;
-        react-scripts) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=3000 ;;
-        docusaurus|browser-sync) HOST_LONG_FLAG='--host'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=3000 ;;
-        wrangler) HOST_LONG_FLAG='--ip'; HOST_SHORT_FLAG=''; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG=''; SERVER_PORT=8787 ;;
-        http-server) HOST_LONG_FLAG='--address'; HOST_SHORT_FLAG='-a'; PORT_LONG_FLAG='--port'; PORT_SHORT_FLAG='-p'; SERVER_PORT=8080 ;;
-        serve) HOST_LONG_FLAG='--listen'; HOST_SHORT_FLAG='-l'; PORT_LONG_FLAG=''; PORT_SHORT_FLAG=''; SERVER_PORT=3000 ;;
-        *) return 1 ;;
-    esac
-}
-
-extract_port_from_args() {
-    local -a arguments=("$@")
-    local index argument value
-
-    for ((index = 0; index < ${#arguments[@]}; index++)); do
-        argument="${arguments[index]}"
-        if [[ "$argument" == "$PORT_LONG_FLAG" || ( -n "$PORT_SHORT_FLAG" && "$argument" == "$PORT_SHORT_FLAG" ) ]]; then
-            value="${arguments[index + 1]:-}"
-            is_valid_port "$value" && SERVER_PORT="$value"
-        elif [[ -n "$PORT_LONG_FLAG" && "$argument" == "$PORT_LONG_FLAG"=* ]]; then
-            value="${argument#*=}"
-            is_valid_port "$value" && SERVER_PORT="$value"
-        fi
-    done
-}
-
-normalize_standard_server_options() {
-    local -a arguments=("${command_args[@]}")
-    local index argument value normalized_host
-    local has_host=false
-    local has_port=false
-
-    [[ -n "$HOST_LONG_FLAG" && -n "$PORT_LONG_FLAG" ]] || error "Adapter $ADAPTER does not support standard host/port options."
-
-    for ((index = 0; index < ${#arguments[@]}; index++)); do
-        argument="${arguments[index]}"
-        if [[ "$argument" == "$HOST_LONG_FLAG" || ( -n "$HOST_SHORT_FLAG" && "$argument" == "$HOST_SHORT_FLAG" ) ]]; then
-            has_host=true
-            value="${arguments[index + 1]:-}"
-            [[ -n "$value" && "$value" != -* ]] && command_args[index + 1]="$(normalize_host "$value")"
-        elif [[ "$argument" == "$HOST_LONG_FLAG"=* ]]; then
-            normalized_host="$(normalize_host "${argument#*=}")"
-            command_args[index]="$HOST_LONG_FLAG=$normalized_host"
-            has_host=true
-        elif [[ "$argument" == "$PORT_LONG_FLAG" || ( -n "$PORT_SHORT_FLAG" && "$argument" == "$PORT_SHORT_FLAG" ) ]]; then
-            has_port=true
-            value="${arguments[index + 1]:-}"
-            is_valid_port "$value" && SERVER_PORT="$value"
-        elif [[ "$argument" == "$PORT_LONG_FLAG"=* ]]; then
-            has_port=true
-            value="${argument#*=}"
-            is_valid_port "$value" && SERVER_PORT="$value"
-        fi
-    done
-
-    is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
-    ensure_publish_for_port "$SERVER_PORT"
-    [[ "$has_host" == true ]] || append_server_args "$HOST_LONG_FLAG" '0.0.0.0'
-    [[ "$has_port" == true ]] || append_server_args "$PORT_LONG_FLAG" "$SERVER_PORT"
-    [[ "$ADAPTER" == react-scripts ]] && environment_options+=(-e HOST=0.0.0.0 -e PORT="$SERVER_PORT") || true
-}
-
-normalize_listen_options() {
-    local -a arguments=("${command_args[@]}")
-    local index argument value normalized_endpoint
-    local has_listen=false
-
-    for ((index = 0; index < ${#arguments[@]}; index++)); do
-        argument="${arguments[index]}"
-        if [[ "$argument" == '-l' || "$argument" == '--listen' ]]; then
-            has_listen=true
-            value="${arguments[index + 1]:-}"
-            if parse_endpoint "$value"; then
-                ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
-                command_args[index + 1]="$normalized_endpoint"
-                SERVER_PORT="$ENDPOINT_PORT"
-            fi
-        elif [[ "$argument" == '--listen='* ]]; then
-            has_listen=true
-            if parse_endpoint "${argument#*=}"; then
-                ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
-                command_args[index]="--listen=$normalized_endpoint"
-                SERVER_PORT="$ENDPOINT_PORT"
-            fi
-        fi
-    done
-
-    if [[ "$has_listen" == false ]]; then
-        is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --locenv-port explicitly."
-        ensure_publish_for_port "$SERVER_PORT"
-        append_server_args '--listen' "0.0.0.0:$SERVER_PORT"
-    fi
-}
-
-adapt_php_server() {
-    local -a arguments=("${command_args[@]}")
-    local index argument endpoint normalized_endpoint
-
-    for ((index = 0; index < ${#arguments[@]}; index++)); do
-        argument="${arguments[index]}"
-        if [[ "$argument" == '-S' ]]; then
-            endpoint="${arguments[index + 1]:-}"
-            if parse_endpoint "$endpoint"; then
-                ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
-                command_args[index + 1]="$normalized_endpoint"
-            fi
-            return 0
-        elif [[ "$argument" == -S* && "$argument" != '-S' ]]; then
-            endpoint="${argument#-S}"
-            if parse_endpoint "$endpoint"; then
-                ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
-                command_args[index]="-S$normalized_endpoint"
-            fi
-            return 0
-        fi
-    done
-}
-
-detect_adapter_from_args() {
-    local -a arguments=("$@")
-    local index subcommand base argument
-    ADAPTER=''
-
-    for ((index = 0; index < ${#arguments[@]}; index++)); do
-        argument="${arguments[index]}"
-        base="${argument##*/}"
-        base="${base%.js}"
-        base="${base%.cjs}"
-        base="${base%.mjs}"
-
-        case "$base" in
-            vite)
-                subcommand="${arguments[index + 1]:-}"
-                [[ "$subcommand" == build ]] && continue
-                [[ "$subcommand" == preview ]] && ADAPTER='vite-preview' || ADAPTER='vite'
-                return 0
-                ;;
-            next)
-                for ((subcommand = index + 1; subcommand < ${#arguments[@]}; subcommand++)); do
-                    [[ "${arguments[subcommand]}" == dev || "${arguments[subcommand]}" == start ]] && ADAPTER='next' && return 0
-                done
-                ;;
-            ng)
-                [[ "${arguments[index + 1]:-}" == serve ]] && ADAPTER='angular' && return 0
-                ;;
-            webpack|webpack-dev-server|rspack)
-                if [[ "$base" == webpack || "$base" == rspack ]]; then
-                    [[ "${arguments[index + 1]:-}" != serve ]] && continue
-                fi
-                ADAPTER="$base"
-                return 0
-                ;;
-            parcel)
-                [[ "${arguments[index + 1]:-}" == build ]] && continue
-                ADAPTER='parcel'
-                return 0
-                ;;
-            storybook)
-                [[ "${arguments[index + 1]:-}" == dev || "${arguments[index + 1]:-}" == start ]] && ADAPTER='storybook' && return 0
-                ;;
-            astro)
-                [[ "${arguments[index + 1]:-}" == dev || "${arguments[index + 1]:-}" == preview ]] && ADAPTER='astro' && return 0
-                ;;
-            nuxt)
-                [[ "${arguments[index + 1]:-}" == dev || "${arguments[index + 1]:-}" == start || "${arguments[index + 1]:-}" == preview ]] && ADAPTER='nuxt' && return 0
-                ;;
-            vue-cli-service)
-                [[ "${arguments[index + 1]:-}" == serve ]] && ADAPTER='vue-cli-service' && return 0
-                ;;
-            react-scripts)
-                [[ "${arguments[index + 1]:-}" == start ]] && ADAPTER='react-scripts' && return 0
-                ;;
-            docusaurus)
-                [[ "${arguments[index + 1]:-}" == start || "${arguments[index + 1]:-}" == serve ]] && ADAPTER='docusaurus' && return 0
-                ;;
-            wrangler)
-                [[ "${arguments[index + 1]:-}" == dev ]] && ADAPTER='wrangler' && return 0
-                ;;
-            serve)
-                ADAPTER='serve'
-                return 0
-                ;;
-            http-server)
-                ADAPTER='http-server'
-                return 0
-                ;;
-            browser-sync)
-                [[ "${arguments[index + 1]:-}" == start ]] && ADAPTER='browser-sync' && return 0
-                ;;
-        esac
-    done
-
-    return 1
-}
-
-read_npm_script() {
-    local script_name="$1"
-    [[ -f "$working_dir/package.json" ]] || return 1
-
-    docker run --rm -v "$working_dir:/workspace:ro" -w /workspace "$image" \
-        node -e "const fs=require(\"fs\"); const p=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\")); const script=p.scripts?.[process.argv[1]]; if (script) process.stdout.write(script);" \
-        "$script_name" 2>/dev/null
-}
-
-detect_npm_adapter() {
-    local script_name script_text
-    local -a script_arguments=()
-
-    case "${command_args[0]:-}" in
-        run|run-script) script_name="${command_args[1]:-}" ;;
-        start) script_name='start' ;;
-        exec|x) detect_adapter_from_args "${command_args[@]:1}" || true; return 0 ;;
-        *) return 0 ;;
-    esac
-
-    [[ -n "${script_name:-}" ]] || return 0
-    script_text="$(read_npm_script "$script_name" || true)"
-    [[ -n "$script_text" ]] || return 0
-
-    read -r -a script_arguments <<< "$script_text"
-    detect_adapter_from_args "${script_arguments[@]}" || true
-    [[ -n "$ADAPTER" ]] || return 0
-    set_adapter_spec
-    extract_port_from_args "${script_arguments[@]}"
-}
-
-ADAPTER=''
-SERVER_PORT=''
-HOST_LONG_FLAG=''
-HOST_SHORT_FLAG=''
-PORT_LONG_FLAG=''
-PORT_SHORT_FLAG=''
-
-case "$command_name" in
-    php) adapt_php_server ;;
-    node|npx) detect_adapter_from_args "${command_args[@]}" || true ;;
-    npm) detect_npm_adapter ;;
-esac
-
-if [[ -n "$ADAPTER" ]]; then
-    set_adapter_spec
-    if [[ "$ADAPTER" == serve ]]; then
-        normalize_listen_options
-    else
-        normalize_standard_server_options
-    fi
-fi
-
-exec docker run --rm \
-    "${interactive[@]}" \
-    "${user_options[@]}" \
-    "${docker_options[@]}" \
-    "${volume_options[@]}" \
-    "${environment_options[@]}" \
-    "$image" \
-    "$image_command" \
-    "${command_args[@]}"
-DISPATCHER
-)
-
-SHIM=$(cat <<'SHIM'
+SHIM=$(
+    cat <<'SHIM'
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
@@ -745,40 +351,45 @@ write_file() {
     local temporary_file
 
     temporary_file="$(mktemp "${destination}.XXXXXX")"
-    printf '%s\n' "$content" > "$temporary_file"
+    printf '%s\n' "$content" >"$temporary_file"
     chmod 755 "$temporary_file"
     mv -f "$temporary_file" "$destination"
 }
 
-for file in "${selected_files[@]}"; do
-    content="$SHIM"
-    write_file "$BIN_PATH/$file" "$content"
-done
-
-write_file "$BIN_PATH/.locenv-dispatcher" "${DISPATCHER//__IMAGE_TAG__/$IMAGE_TAG}"
+write_file "$BIN_PATH/locenv" "$SHIM"
+write_file "$BIN_PATH/.locenv-dispatcher" "$DISPATCHER"
+write_file "$BIN_PATH/.locenv-tools.sh" "$REGISTRY"
 
 shell_name="${SHELL##*/}"
 case "$shell_name" in
-    zsh) shell_rc="$HOME/.zshrc" ;;
-    bash) shell_rc="$HOME/.bashrc" ;;
-    *) shell_rc="$HOME/.profile" ;;
+zsh) shell_rc="$HOME/.zshrc" ;;
+bash) shell_rc="$HOME/.bashrc" ;;
+*) shell_rc="$HOME/.profile" ;;
 esac
 
 touch "$shell_rc"
 
-append_shell_line() {
-    local line="$1"
-    if ! grep -Fqx "$line" "$shell_rc"; then
-        printf '%s\n' "$line" >> "$shell_rc"
-    fi
-}
+# The PATH export is written inside a marked block so that the uninstall can
+# remove exactly and only the lines locenv added.
+BLOCK_START='# >>> locenv >>>'
+BLOCK_END='# <<< locenv <<<'
 
-append_shell_line 'export PATH="$HOME/.local/bin:$PATH"'
+if ! grep -Fq "$BLOCK_START" "$shell_rc"; then
+    {
+        printf '%s\n' "$BLOCK_START"
+        # The single quotes are intentional: the literal $HOME must be written
+        # to the rc file so it expands at login time.
+        # shellcheck disable=SC2016
+        printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"'
+        printf '%s\n' "$BLOCK_END"
+    } >>"$shell_rc"
+fi
 
-printf '\nInstalled shims in %s:\n' "$BIN_PATH"
-for file in "${selected_files[@]}"; do
-    printf '  %s\n' "$file"
-done
+printf '\nlocenv installed successfully in %s.\n' "$BIN_PATH"
 
-printf '\nShell configuration updated: %s\n' "$shell_rc"
-printf 'Open a new shell or run: . %s\n' "$shell_rc"
+printf '\nNext steps:\n'
+printf '  locenv add php node     install the commands you need\n'
+printf '  locenv search <term>    find more tools on Docker Hub\n'
+printf '  locenv list --all       show every available tool\n'
+
+printf '\nThe shell configuration %s was updated to include ~/.local/bin in\nthe PATH. Open a new terminal, or run: . %s\n' "$shell_rc" "$shell_rc"

@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tool PR scope check
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin main --depth=1
+          tools/check-tool-pr.sh origin/main
+
+      - name: Lint (ShellCheck + shfmt)
+        run: |
+          ./tools/setup-linters.sh
+          ./tools/bin/shellcheck --severity=style dispatcher.sh tools/core.sh tools/*/definition.sh
+          ./tools/bin/shfmt -i 4 -s -d dispatcher.sh tools/core.sh tools/*/definition.sh
+
+      - name: Test suite
+        run: bash tests/test_dispatcher.sh

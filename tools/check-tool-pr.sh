@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+
+# Check that a pull request adding a tool touches only its own directory.
+#
+# The curated registry is designed so that a tool PR adds one directory
+# (tools/<name>/definition.sh) and nothing else: build.sh discovers tools by
+# scanning the tools/ tree, so no central list needs updating, and shared
+# files (core.sh, other definitions) are maintained by the project.
+#
+# The check is a no-op for pull requests that do not add a tool definition:
+# bugfixes and documentation changes are free to touch any file.
+#
+# Usage:
+#   tools/check-tool-pr.sh [BASE_REF]
+#
+# BASE_REF is the branch or commit to diff against (default: origin/main,
+# overridable with the CHECK_BASE environment variable). In a GitHub
+# Actions pull_request run, pass the merge-base ref provided by the event.
+
+set -Eeuo pipefail
+
+base="${1:-${CHECK_BASE:-origin/main}}"
+
+# Collect the changed files of the pull request. The three-dot form diffs
+# from the merge base, so unrelated commits already on the base branch do
+# not pollute the result. When the ref is missing (shallow clone, local
+# run), fall back to the two-dot form against the local branch.
+if ! changed="$(git diff --name-only "$base...HEAD" 2>/dev/null)"; then
+	changed="$(git diff --name-only "${base#origin/}...HEAD" 2>/dev/null)" || changed="$(git diff --name-only HEAD)"
+fi
+# No tool definition in the diff: nothing to enforce.
+if ! grep -q '^tools/.*/definition\.sh$' <<<"$changed"; then
+	exit 0
+fi
+
+# The tool directories whose definition file is ADDED by the PR. Modifying
+# an existing tool's definition is a change to shared, curated code and
+# belongs to a maintainer-reviewed PR, not to a tool PR.
+added_defs="$(git diff --name-only --diff-filter=A "$base...HEAD" | grep '^tools/[^/]*/definition\.sh$' || true)"
+
+# No tool definition added: nothing to enforce.
+if [[ -z $added_defs ]]; then
+	exit 0
+fi
+
+tool_dirs="$(sed 's|^tools/||; s|/definition\.sh$||' <<<"$added_defs" | sort -u)"
+
+# Every file under tools/ must belong to one of the added tool directories.
+violations="$(grep '^tools/' <<<"$changed" | while IFS= read -r file; do
+	dir="$(sed 's|^tools/||; s|/.*$||' <<<"$file")"
+	if ! grep -qx "$dir" <<<"$tool_dirs"; then
+		printf '%s\n' "$file"
+	fi
+done)"
+
+if [[ -n $violations ]]; then
+	{
+		printf 'A pull request that adds a tool must touch only its own tools/<name>/ directory.\n'
+		printf 'Files outside the new tool directory:\n'
+		while IFS= read -r file; do
+			printf '  - %s\n' "$file"
+		done <<<"$violations"
+		printf '\nShared files (tools/core.sh, other tool definitions) are maintained by\n'
+		printf 'the project. If your tool also needs a new server adapter, open an issue\n'
+		printf 'instead: see CONTRIBUTING.md ("Adding a new tool").\n'
+	} >&2
+	exit 1
+fi
+
+printf 'check-tool-pr: OK (tool PR touches only its own directory)\n'

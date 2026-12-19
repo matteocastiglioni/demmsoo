@@ -4,6 +4,10 @@
 .claude
 agent
 skills-lock.json
-
 CLAUDE.md
 AGENTS.md
+
+/docs
+
+# Project-local lint tools (downloaded by tools/setup-linters.sh)
+tools/bin/
