@@ -138,6 +138,12 @@ chmod +x "$DISPATCHER"
 
 export HOME="$FAKE_HOME"
 export PATH="$FAKE_BIN:$PATH"
+# The dispatcher resolves its config paths from XDG_CONFIG_HOME when set:
+# some CI runners (GitHub Actions ubuntu images) export it, and it would
+# point outside the sandbox. Pin both XDG variables to the fake home so
+# the test behaves the same everywhere.
+unset XDG_CONFIG_HOME
+unset XDG_CACHE_HOME
 # The search table adapts to the terminal width; pin it so the expected
 # output is deterministic.
 unset COLUMNS
