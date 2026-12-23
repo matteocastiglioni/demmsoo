@@ -598,6 +598,18 @@ npx next dev --hostname 127.0.0.1 --port 3000
 npm run dev
 ```
 
+When a server is detected, the shim prints the address to open on the host
+before starting the container:
+
+```
+demmsoo: serving on http://127.0.0.1:8000
+```
+
+On a terminal the line is highlighted in bold green; set `NO_COLOR=1` to
+disable the color. The server inside the container listens on `0.0.0.0`, so
+its own startup banner shows `0.0.0.0`; the published port is reachable only
+on `127.0.0.1` of the host, which is the address printed by the shim.
+
 For `npm run dev` the shim reads the script from the `package.json` and tries
 to recognize the framework used. Detection is intentionally
 conservative: if the command or framework is not recognized, use the explicit

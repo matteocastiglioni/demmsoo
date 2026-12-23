@@ -911,6 +911,8 @@ esac
 command_args=()
 wrapper_options=()
 publish_requested=false
+PUBLISHED_HOST_PORT=''
+server_active=false
 
 while (($# > 0)); do
     if [[ $1 == '--' ]]; then
@@ -2044,6 +2046,7 @@ add_publish() {
         error 'Port values must be between 1 and 65535.'
     fi
 
+    PUBLISHED_HOST_PORT="$host_port"
     docker_options+=(-p "127.0.0.1:$host_port:$container_port")
 }
 
@@ -2194,6 +2197,7 @@ normalize_standard_server_options() {
     if [[ $ADAPTER == react-scripts ]]; then
         environment_options+=(-e HOST=0.0.0.0 -e PORT="$SERVER_PORT")
     fi
+    server_active=true
     return 0
 }
 
@@ -2201,15 +2205,20 @@ normalize_listen_options() {
     local -a arguments=("${command_args[@]}")
     local index argument value normalized_endpoint
     local has_listen=false
+    local has_no_clipboard=false
 
     for ((index = 0; index < ${#arguments[@]}; index++)); do
         argument="${arguments[index]}"
-        if [[ $argument == '-l' || $argument == '--listen' ]]; then
+        if [[ $argument == '-n' || $argument == '--no-clipboard' ]]; then
+            has_no_clipboard=true
+        elif [[ $argument == '-l' || $argument == '--listen' ]]; then
             has_listen=true
             value="${arguments[index + 1]:-}"
             if parse_endpoint "$value"; then
                 ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                # serve requires the tcp:// scheme: a bare host:port is parsed
+                # as a URL protocol and rejected.
+                normalized_endpoint="tcp://$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
                 command_args[index + 1]="$normalized_endpoint"
                 SERVER_PORT="$ENDPOINT_PORT"
             fi
@@ -2217,7 +2226,7 @@ normalize_listen_options() {
             has_listen=true
             if parse_endpoint "${argument#*=}"; then
                 ensure_publish_for_port "$ENDPOINT_PORT"
-                normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
+                normalized_endpoint="tcp://$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
                 command_args[index]="--listen=$normalized_endpoint"
                 SERVER_PORT="$ENDPOINT_PORT"
             fi
@@ -2227,8 +2236,15 @@ normalize_listen_options() {
     if [[ $has_listen == false ]]; then
         is_valid_port "$SERVER_PORT" || error "Could not determine a valid port for adapter $ADAPTER. Use --demmsoo-port explicitly."
         ensure_publish_for_port "$SERVER_PORT"
-        append_server_args '--listen' "0.0.0.0:$SERVER_PORT"
+        append_server_args '--listen' "tcp://0.0.0.0:$SERVER_PORT"
     fi
+
+    # The container has no clipboard: serve would print an error on startup.
+    if [[ $has_no_clipboard == false ]]; then
+        append_server_args '--no-clipboard'
+    fi
+
+    server_active=true
 }
 
 adapt_server_endpoint() {
@@ -2244,6 +2260,7 @@ adapt_server_endpoint() {
                 ensure_publish_for_port "$ENDPOINT_PORT"
                 normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
                 command_args[index + 1]="$normalized_endpoint"
+                server_active=true
             fi
             return 0
         elif [[ $argument == "$trigger"* && $argument != "$trigger" ]]; then
@@ -2252,6 +2269,7 @@ adapt_server_endpoint() {
                 ensure_publish_for_port "$ENDPOINT_PORT"
                 normalized_endpoint="$(normalize_host "$ENDPOINT_HOST"):$ENDPOINT_PORT"
                 command_args[index]="$trigger$normalized_endpoint"
+                server_active=true
             fi
             return 0
         fi
@@ -2405,6 +2423,18 @@ if [[ -n $ADAPTER ]]; then
         normalize_listen_options
     else
         normalize_standard_server_options
+    fi
+fi
+
+# The server inside the container must listen on 0.0.0.0, so its own
+# startup banner shows 0.0.0.0. The host can only reach the published
+# loopback port: print the address the user can actually open.
+if [[ $server_active == true && -n $PUBLISHED_HOST_PORT ]]; then
+    server_url="http://127.0.0.1:$PUBLISHED_HOST_PORT"
+    if [[ -t 2 && -z ${NO_COLOR:-} ]]; then
+        printf '\n\033[1;32mdemmsoo: serving on %s  \033[0m\n\n' "$server_url" >&2
+    else
+        printf 'demmsoo: serving on %s\n' "$server_url" >&2
     fi
 fi
 

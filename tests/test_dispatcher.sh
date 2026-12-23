@@ -220,7 +220,8 @@ run_case "npm install (cache)" \
     npm install
 
 run_case "php -S publishes port (server trigger)" \
-    "$prefix -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp php:8.4-alpine php -S 0.0.0.0:9000" \
+    "demmsoo: serving on http://127.0.0.1:9000
+$prefix -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp php:8.4-alpine php -S 0.0.0.0:9000" \
     php -S 0.0.0.0:9000
 
 # --- Wrapper options ---------------------------------------------------------
@@ -726,7 +727,8 @@ resolved command: (verbatim command args)" \
 
 # The vite hooks normalize the endpoint host and publish the container port.
 run_case "node vite dev gets default host and port" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
+    "demmsoo: serving on http://127.0.0.1:5173
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
     node vite dev
 
 # vite build is not a server: no adapter, no publish, no flags.
@@ -735,38 +737,55 @@ run_case "node vite build is left untouched" \
     node vite build
 
 run_case "npx hooks detect the adapter as well" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx vite dev --host 0.0.0.0 --port 5173" \
+    "demmsoo: serving on http://127.0.0.1:5173
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx vite dev --host 0.0.0.0 --port 5173" \
     npx vite dev
 
 run_case "next adapter normalizes short hostname and port flags" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:3900:3900 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node next start -H 0.0.0.0 -p 3900" \
+    "demmsoo: serving on http://127.0.0.1:3900
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:3900:3900 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node next start -H 0.0.0.0 -p 3900" \
     node next start -H localhost -p 3900
 
 run_case "vite host is normalized, explicit port is kept" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
+    "demmsoo: serving on http://127.0.0.1:5173
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
     node vite dev --host localhost --port 5173
 
 run_case "vite host accepts the host=PORT flag form" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port=5173" \
+    "demmsoo: serving on http://127.0.0.1:5173
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port=5173" \
     node vite dev --host 127.0.0.1 --port=5173
 
 # The wrapper publish suppresses the adapter default publish.
 run_case "--demmsoo-port suppresses the adapter default publish" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
+    "demmsoo: serving on http://127.0.0.1:9000
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:22-alpine node vite dev --host 0.0.0.0 --port 5173" \
     node --demmsoo-port 9000 vite dev
 
 run_case "react-scripts adapter sets HOST and PORT environment" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:3000:3000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache -e HOST=0.0.0.0 -e PORT=3000 node:22-alpine npx react-scripts start --host 0.0.0.0 --port 3000" \
+    "demmsoo: serving on http://127.0.0.1:3000
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:3000:3000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache -e HOST=0.0.0.0 -e PORT=3000 node:22-alpine npx react-scripts start --host 0.0.0.0 --port 3000" \
     npx react-scripts start
 
 # The serve adapter uses the listen option instead of separate flags.
+# serve requires the tcp:// scheme: a bare host:port is rejected as an
+# unknown URL protocol.
 run_case "serve adapter normalizes the listen endpoint" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx serve --listen 0.0.0.0:9000" \
+    "demmsoo: serving on http://127.0.0.1:9000
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx serve --listen tcp://0.0.0.0:9000 --no-clipboard" \
     npx serve --listen 9000
 
 run_case "serve adapter appends the default listen option" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:3000:3000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx serve --listen 0.0.0.0:3000" \
+    "demmsoo: serving on http://127.0.0.1:3000
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:3000:3000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx serve --listen tcp://0.0.0.0:3000 --no-clipboard" \
     npx serve
+
+# The container has no clipboard: the adapter disables the copy, but an
+# explicit --no-clipboard from the user is not duplicated.
+run_case "serve adapter keeps an explicit --no-clipboard" \
+    "demmsoo: serving on http://127.0.0.1:3000
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:3000:3000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npx serve --no-clipboard --listen tcp://0.0.0.0:3000" \
+    npx serve --no-clipboard
 
 # Without a package.json the npm script adapter is not engaged.
 run_case "npm run without a package.json is left untouched" \
@@ -781,7 +800,8 @@ printf '{"scripts":{"dev":"vite dev"}}\n' >"$NPM_DIR/package.json"
 printf 'vite dev\n' >"$TMP_DIR/npm_script.txt"
 
 run_case_in "$NPM_DIR" "npm run dev applies the script adapter" \
-    "docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $NPM_DIR:$NPM_DIR -w $NPM_DIR -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npm run dev -- --host 0.0.0.0 --port 5173" \
+    "demmsoo: serving on http://127.0.0.1:5173
+docker run --rm -i -u $uid:$gid -p 127.0.0.1:5173:5173 -v $NPM_DIR:$NPM_DIR -w $NPM_DIR -v $FAKE_HOME/.cache/demmsoo/node:/tmp/npm-cache -e SHELL=/bin/sh -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache node:22-alpine npm run dev -- --host 0.0.0.0 --port 5173" \
     npm run dev
 
 run_case "npm run without a script name is left untouched" \
