@@ -1,8 +1,8 @@
 # Demmsoo
 
-**Run PHP, Node.js, Composer, Python and more — without installing them on your machine.**
+**Run any tool as a local command — without installing it on your machine.**
 
-Demmsoo turns official Docker images into local commands: `php`, `node`, `npm`, `npx`, `composer` and every other tool in its registry behave exactly like native executables. No host installation, no version managers, no environment conflicts.
+Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your PATH, pulled from Docker Hub or another registry. The tools in its registry use official images; any other image can be added as a custom tool. Every command behaves like a native executable: no host installation, no version managers, no environment conflicts.
 
 [![Docker](https://img.shields.io/badge/docker-required-blue?logo=docker)](https://docs.docker.com/get-docker/)
 [![Bash](https://img.shields.io/badge/bash-only-green?logo=gnu-bash)](https://www.gnu.org/software/bash/)
@@ -33,14 +33,16 @@ Demmsoo turns official Docker images into local commands: `php`, `node`, `npm`, 
 - [Security and limitations](#security-and-limitations)
 - [Verification](#verification)
 - [Contributing](#contributing)
+- [License](#license)
 - [Optional setup scripts](#optional-setup-scripts)
 
 ## Why Demmsoo?
 
+- **Any tool you can pull.** Anything published on Docker Hub becomes a command: `demmsoo add IMAGE:TAG` and it is on your PATH. `php` and `node` are only two examples.
 - **Nothing to install on the host.** Every tool runs inside a Docker container. Your system stays clean, and you can pin versions per project or globally.
 - **Zero reconfiguration.** The commands are thin shims placed in `~/.local/bin`, so every tool that looks for `php` or `node` in the `PATH` — IDEs, editors, scripts, CI hooks — finds them and works as if the executables were installed natively. No need to reconfigure VS Code, PhpStorm, or your shell profiles.
 - **Same paths, same permissions.** The current directory is mounted in the container with the same path and your own UID/GID, so files created by `composer install` or `npm install` belong to you, not to root.
-- **Fast and cached.** npm and Composer caches live on the host, so packages are downloaded once.
+- **Fast and cached.** Images and package caches live on the host, so tools and dependencies are downloaded once.
 - **Dev servers just work.** Common development servers (Vite, Next.js, PHP built-in server, and many more) are detected automatically: ports are mapped and listening addresses adjusted for you.
 
 ## How it works
@@ -624,6 +626,11 @@ Every tool lives in the registry: the built-in ones (`php`, `node`, `npm`,
 below. Nothing is installed during setup: use `demmsoo add` to add a tool only
 when you need it.
 
+The registry is curated: every entry is verified by hand (official image,
+working entrypoint, host caches where they matter). Any other image published
+on Docker Hub can still be added as a custom tool with
+`demmsoo add NAME:IMAGE_TAG` (see below).
+
 | Tool | Image | Commands |
 |---|---|---|
 | jq | ghcr.io/jqlang/jq:1.7.1 | jq |
@@ -666,8 +673,9 @@ configuration.
 
 Rules of the short form:
 
-- a **tag is mandatory** (`demmsoo add deno` is an error), so the image is
-  never floating;
+- a **tag is mandatory**, for namespaced images too: `demmsoo add deno` and
+  `demmsoo add hashicorp/terraform` are errors, while `demmsoo add deno:2.0`
+  and `demmsoo add hashicorp/terraform:1.9` work. The image is never floating;
 - digests (`image@sha256:...`) and registry hosts with a port are not
   expressible in the short form: use the explicit form below;
 - nothing is pulled until the command is used for the first time.
@@ -693,9 +701,7 @@ definition together with the shims, so the tool stops being registered.
 
 ### Requesting a new tool
 
-The registry is curated: every entry is verified by hand (official image,
-working entrypoint, host caches where they matter), so the list grows one
-tool at a time.
+Because every entry is verified by hand, the list grows one tool at a time.
 
 If a tool you need is missing, you have two options:
 
@@ -803,6 +809,11 @@ accepted as self-contained pull requests: a tool PR only adds a
 `tools/<name>/` directory, nothing else. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the details, the style conventions
 and the test workflow.
+
+## License
+
+Demmsoo is free software, released under the GPL-2.0 license. See
+[LICENSE](LICENSE) for the full text.
 
 ## Optional setup scripts
 
