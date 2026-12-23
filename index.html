@@ -206,13 +206,16 @@
             <div class="terminal" aria-label="Example terminal session">
                 <pre><span class="c"># add tools, one command each</span>
 <span class="p">$ demmsoo add php node composer</span>
-<span class="p">$ demmsoo add hashicorp/terraform</span>
+<span class="p">$ demmsoo add hashicorp/terraform:1.9</span>
+<span class="p">$ demmsoo add denoland/deno:2.0.0</span>
 
 <span class="c"># use them like native executables</span>
 <span class="p">$ php --version</span>
 <span class="ok">PHP 8.4 (cli)</span>
 <span class="p">$ terraform --version</span>
-<span class="ok">Terraform v1.9.x</span></pre>
+<span class="ok">Terraform v1.9.8</span>
+<span class="p">$ deno --version</span>
+<span class="ok">deno 2.0.0</span></pre>
             </div>
         </header>
         <main>
@@ -220,7 +223,7 @@
                 <h2>Why Demmsoo?</h2>
                 <div class="row">
                     <h3>Any tool you can pull</h3>
-                    <p>Anything published on Docker Hub becomes a command: <code>demmsoo add IMAGE[:TAG]</code> and it's on your PATH. php and node are only two examples.</p>
+                    <p>Anything published on Docker Hub becomes a command: <code>demmsoo add IMAGE:TAG</code> and it's on your PATH. php and node are only two examples.</p>
                 </div>
                 <div class="row">
                     <h3>Nothing to install</h3>
