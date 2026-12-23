@@ -814,10 +814,3 @@ and the test workflow.
 
 Demmsoo is free software, released under the GPL-2.0 license. See
 [LICENSE](LICENSE) for the full text.
-
-## Optional setup scripts
-
-The repository also contains helper scripts to set up a Python virtual
-environment, the CUDA toolkit and Ollama on the host. They are independent
-of demmsoo and are not installed by it: run them manually only if you need
-them.
