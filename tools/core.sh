@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
+#
 # demmsoo tool registry.
 #
 # Tool definitions live in tools/<name>/definition.sh; build.sh concatenates

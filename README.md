@@ -137,6 +137,7 @@ For a non-interactive reinstallation:
 The script:
 
 - installs the `demmsoo` command in `~/.local/bin`;
+- installs the license text as `~/.local/bin/.demmsoo-LICENSE`;
 - adds `~/.local/bin` to the beginning of the `PATH` in your shell
   configuration;
 - installs nothing else on your machine: no PHP, Node.js or Composer, no
@@ -169,7 +170,8 @@ If you installed from source, run:
 
 Both remove everything demmsoo installed:
 
-- the `demmsoo` command and its internal files in `~/.local/bin`;
+- the `demmsoo` command and its internal files in `~/.local/bin`
+  (including `.demmsoo-LICENSE`);
 - every command added with `demmsoo add` (files that were not installed by
   demmsoo are never touched);
 - the `PATH` entry added to your shell configuration;
@@ -824,5 +826,6 @@ and the test workflow.
 
 ## License
 
-Demmsoo is free software, released under the GPL-2.0 license. See
-[LICENSE](LICENSE) for the full text.
+Demmsoo is free software, released under the GPL-2.0-only license. See
+[LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the copyright
+notice.

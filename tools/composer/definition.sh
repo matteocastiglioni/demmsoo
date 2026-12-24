@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
+#
 # composer definition.
 
 # Otherwise the variables are read by the dispatcher when it sources the

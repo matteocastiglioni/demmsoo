@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
+#
 # php definition.
 #
 # Demmsoo runs the official PHP image inside a container and mounts the

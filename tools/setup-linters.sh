@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
 
 # Download the lint tools (ShellCheck and shfmt) into tools/bin/, pinned to
 # fixed versions. The binaries are project-local and gitignored: nothing is

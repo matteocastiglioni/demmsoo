@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
 
 set -Eeuo pipefail
 
@@ -22,7 +24,7 @@ Install or remove the demmsoo command. Demmsoo runs developer tools
 (PHP, Node.js, Composer, ...) inside Docker containers, so nothing has
 to be installed on your machine.
 
-Installation writes only three small files into ~/.local/bin and adds
+Installation writes only four small files into ~/.local/bin and adds
 that directory to your PATH. No tool is preinstalled: run "demmsoo add php"
 when you need one, and its official image is downloaded on first use.
 
@@ -88,7 +90,7 @@ if [[ $UNINSTALL == true ]]; then
     notes=()
 
     # 1. Core files.
-    for f in "$BIN_PATH/demmsoo" "$BIN_PATH/.demmsoo-dispatcher" "$BIN_PATH/.demmsoo-tools.sh"; do
+    for f in "$BIN_PATH/demmsoo" "$BIN_PATH/.demmsoo-dispatcher" "$BIN_PATH/.demmsoo-tools.sh" "$BIN_PATH/.demmsoo-LICENSE"; do
         if [[ -f $f ]]; then
             removals+=("file:$f")
         fi
@@ -100,7 +102,7 @@ if [[ $UNINSTALL == true ]]; then
         while IFS= read -r -d '' f; do
             if [[ -f $f && ! -L $f ]]; then
                 case "$f" in
-                "$BIN_PATH/demmsoo" | "$BIN_PATH/.demmsoo-dispatcher" | "$BIN_PATH/.demmsoo-tools.sh")
+                "$BIN_PATH/demmsoo" | "$BIN_PATH/.demmsoo-dispatcher" | "$BIN_PATH/.demmsoo-tools.sh" | "$BIN_PATH/.demmsoo-LICENSE")
                     continue
                     ;;
                 esac
@@ -329,6 +331,8 @@ trap - EXIT
 SHIM=$(
     cat <<'SHIM'
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
 
 set -Eeuo pipefail
 
@@ -348,17 +352,26 @@ SHIM
 write_file() {
     local destination="$1"
     local content="$2"
+    local mode="${3:-755}"
     local temporary_file
 
     temporary_file="$(mktemp "${destination}.XXXXXX")"
     printf '%s\n' "$content" >"$temporary_file"
-    chmod 755 "$temporary_file"
+    chmod "$mode" "$temporary_file"
     mv -f "$temporary_file" "$destination"
 }
+
+LICENSE_FILE="$SCRIPT_DIR/LICENSE"
+if [[ ! -f $LICENSE_FILE ]]; then
+    printf 'Error: license file not found: %s\n' "$LICENSE_FILE" >&2
+    exit 1
+fi
+LICENSE_TEXT=$(cat "$LICENSE_FILE")
 
 write_file "$BIN_PATH/demmsoo" "$SHIM"
 write_file "$BIN_PATH/.demmsoo-dispatcher" "$DISPATCHER"
 write_file "$BIN_PATH/.demmsoo-tools.sh" "$REGISTRY"
+write_file "$BIN_PATH/.demmsoo-LICENSE" "$LICENSE_TEXT" 644
 
 shell_name="${SHELL##*/}"
 case "$shell_name" in

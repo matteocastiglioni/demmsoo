@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2026 Matteo Castiglioni
+#
 # node family definitions: node, npm and npx.
 #
 # The three commands share one image, one npm cache bucket and the dev-server
