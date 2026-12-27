@@ -1,0 +1,6 @@
+Contact: https://github.com/matteocastiglioni/demmsoo/security/advisories/new
+Contact: mailto:security@demmsoo.com
+Expires: 2027-12-31T23:59:59.000Z
+Preferred-Languages: en, it
+Canonical: https://www.demmsoo.com/.well-known/security.txt
+Policy: https://github.com/matteocastiglioni/demmsoo/blob/main/SECURITY.md
