@@ -11,3 +11,5 @@ AGENTS.md
 
 # Project-local lint tools (downloaded by tools/setup-linters.sh)
 tools/bin/
+
+MAIL-TEMPLATES.md

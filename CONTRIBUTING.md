@@ -153,5 +153,6 @@ duplicate-command check covers it.
 
 ## Licensing
 
-By contributing, you agree that your contributions will be licensed under
-the project license, GPL-2.0-only (see `LICENSE` and `NOTICE`).
+By submitting a pull request, you agree that your contributions will be
+licensed under the project license, GPL-2.0-only (see `LICENSE` and
+`NOTICE`).

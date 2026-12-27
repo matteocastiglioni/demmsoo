@@ -1,6 +1,6 @@
 # Demmsoo
 
-**Run any tool as a local command — without installing it on your machine.**
+**Run any tool as a local command - without installing it on your machine.**
 
 Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your PATH, pulled from Docker Hub or another registry. The tools in its registry use official images; any other image can be added as a custom tool. Every command behaves like a native executable: no host installation, no version managers, no environment conflicts.
 
@@ -34,20 +34,19 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
 - [Verification](#verification)
 - [Contributing](#contributing)
 - [License](#license)
-- [Optional setup scripts](#optional-setup-scripts)
 
 ## Why Demmsoo?
 
 - **Any tool you can pull.** Anything published on Docker Hub becomes a command: `demmsoo add IMAGE:TAG` and it is on your PATH. `php` and `node` are only two examples.
 - **Nothing to install on the host.** Every tool runs inside a Docker container. Your system stays clean, and you can pin versions per project or globally.
-- **Zero reconfiguration.** The commands are thin shims placed in `~/.local/bin`, so every tool that looks for `php` or `node` in the `PATH` — IDEs, editors, scripts, CI hooks — finds them and works as if the executables were installed natively. No need to reconfigure VS Code, PhpStorm, or your shell profiles.
+- **Zero reconfiguration.** The commands are thin shims placed in `~/.local/bin`, so every tool that looks for `php` or `node` in the `PATH` - IDEs, editors, scripts, CI hooks - finds them and works as if the executables were installed natively. No need to reconfigure VS Code, PhpStorm, or your shell profiles.
 - **Same paths, same permissions.** The current directory is mounted in the container with the same path and your own UID/GID, so files created by `composer install` or `npm install` belong to you, not to root.
 - **Fast and cached.** Images and package caches live on the host, so tools and dependencies are downloaded once.
 - **Dev servers just work.** Common development servers (Vite, Next.js, PHP built-in server, and many more) are detected automatically: ports are mapped and listening addresses adjusted for you.
 
 ## How it works
 
-Every tool command is a small script — a *shim* — that runs the real
+Every tool command is a small script - a *shim* - that runs the real
 executable inside a Docker container:
 
 ```mermaid
@@ -296,8 +295,8 @@ yourself needing them, that is the signal to switch files.
 
 ### Project configuration (.demmsoo.sh)
 
-When the manifest is not enough — hooks, custom tool definitions, build-time
-customizations — a project can use an executable configuration file named
+When the manifest is not enough - hooks, custom tool definitions, build-time
+customizations - a project can use an executable configuration file named
 `.demmsoo.sh`, searched from the current directory upward. The file is plain
 shell code, read by demmsoo whenever a command runs, and uses the same
 override functions as the global config:
@@ -682,7 +681,7 @@ The command name is the last segment of the image reference (without tag:
 `team/helmctl:1.2.3` defines `helmctl`). The definition is saved as data in
 `~/.config/demmsoo/custom-tools.ini`, in the same INI format as the lockfile,
 so it survives across shells and projects. The definition is data, never
-code: no hooks, no build-time instructions — for those, use the project
+code: no hooks, no build-time instructions - for those, use the project
 configuration.
 
 Rules of the short form:
@@ -729,7 +728,7 @@ If a tool you need is missing, you have two options:
   it to the registry. Include the tool name, the Docker image you use and the
   command it provides. Tools that fit best are official images of generic
   development tools. If you want to write the tool definition yourself, a
-  pull request adding only a `tools/<name>/` directory is welcome too — see
+  pull request adding only a `tools/<name>/` directory is welcome too - see
   [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-new-tool).
 
 ### Running one-off commands
@@ -765,7 +764,7 @@ The full option list is also available with `demmsoo run --help`.
 ### Removing a tool
 
 `demmsoo remove` removes the shims, the derived images, the base image and the
-cache bucket of one or more installed tools — useful to clean up a tool that
+cache bucket of one or more installed tools - useful to clean up a tool that
 was installed only for testing. Shared resources are kept while any remaining
 tool uses them, and project files (`.demmsoo.ini`, `.demmsoo.sh`, `.demmsoo.lock`) are never
 touched:
@@ -797,6 +796,7 @@ This avoids re-downloading npm and Composer packages every time, without putting
 - The images use official tags from the Docker registry; for fully reproducible environments use pinned versions and digests via the project manifest and the lockfile.
 - The approval of `.demmsoo.sh` is stored under `~/.cache/demmsoo/trusted`, like any per-user tool of this kind (direnv, asdf): it protects against *accidentally* running a config that was not reviewed, not against a malicious process already running in your user session.
 - `demmsoo allow` approves the config of the directory passed as argument: run it only on projects you have reviewed.
+- You are responsible for the third-party Docker images you run and for the host paths you mount: verify the image and the mount before running them.
 
 ## Verification
 
@@ -829,3 +829,7 @@ and the test workflow.
 Demmsoo is free software, released under the GPL-2.0-only license. See
 [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the copyright
 notice.
+
+Demmsoo is an independent project, not affiliated with or endorsed by Docker,
+Inc. Docker and Docker Hub are trademarks of Docker, Inc.; all other
+trademarks belong to their respective owners.
