@@ -59,6 +59,10 @@ PROJECT_MANIFEST=''
 PROJECT_LOCKFILE=''
 PROJECT_TRUSTED=false
 INI_SECTIONS=()
+# Manifest sections are copied here after the manifest parse: the INI_*
+# arrays are reused by the lockfile parse, so the manifest data must
+# outlive it.
+MANIFEST_SECTIONS=()
 
 demmsoo_digest() {
     sha256sum "$1" | cut -d' ' -f1
@@ -541,13 +545,21 @@ load_demmsoo_config() {
 
     # Manifest (.demmsoo.ini): declarative data, parsed not executed, no trust
     # needed. Applied before .demmsoo.sh so code overrides data.
+    MANIFEST_SECTIONS=()
     if demmsoo_find_project_manifest; then
         demmsoo_parse_ini "$PROJECT_MANIFEST"
+        MANIFEST_SECTIONS=("${INI_SECTIONS[@]}")
         for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
             section="${INI_SECTIONS[index]}"
             if [[ $section == 'project' ]]; then
                 demmsoo_apply_manifest_project "$((index + 1))"
             fi
+            # Copy the section data: the INI_* arrays are reused by the
+            # lockfile parse, so the manifest sections must outlive it.
+            # shellcheck disable=SC1087
+            eval "MANIFEST_KEYS_$((index + 1))=(\"\${INI_KEYS_$((index + 1))[@]}\")"
+            # shellcheck disable=SC1087
+            eval "MANIFEST_VALUES_$((index + 1))=(\"\${INI_VALUES_$((index + 1))[@]}\")"
         done
     fi
 
@@ -1013,9 +1025,9 @@ resolve_tool_name() {
 
     # Manifest section for this command (data, lower priority than code).
     if [[ -n $PROJECT_MANIFEST ]]; then
-        for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
-            if [[ ${INI_SECTIONS[index]} == "$name" ]]; then
-                demmsoo_apply_ini_section "$name" "$((index + 1))"
+        for ((index = 0; index < ${#MANIFEST_SECTIONS[@]}; index++)); do
+            if [[ ${MANIFEST_SECTIONS[index]} == "$name" ]]; then
+                demmsoo_apply_ini_section "$name" "$((index + 1))" 'MANIFEST'
             fi
         done
     fi

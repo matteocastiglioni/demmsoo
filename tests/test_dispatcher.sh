@@ -460,6 +460,17 @@ run_case_in "$LOCK_ONLY" "lockfile applies without any project config" \
     "$proj_prefix -v $LOCK_ONLY:$LOCK_ONLY -w $LOCK_ONLY -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache sha256:fakeimageid python --version" \
     python --version
 
+# The lockfile parse must not erase the manifest sections: the manifest
+# fields (env, mounts, ...) keep applying together with the locked image.
+MANIF_LOCK="$TMP_DIR/manif-lock"
+mkdir -p "$MANIF_LOCK"
+printf '[python]\nenv[] = FOO=bar\n' >"$MANIF_LOCK/.demmsoo.ini"
+printf '[python]\nimage = sha256:fakeimageid\n' >"$MANIF_LOCK/.demmsoo.lock"
+
+run_case_in "$MANIF_LOCK" "manifest fields survive the lockfile parse" \
+    "$proj_prefix -v $MANIF_LOCK:$MANIF_LOCK -w $MANIF_LOCK -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e FOO=bar -e PIP_CACHE_DIR=/tmp/pip-cache sha256:fakeimageid python --version" \
+    python --version
+
 (cd "$PROJ_DIR" && "$DISPATCHER" demmsoo lock python) >/dev/null
 
 run_case_in "$PROJ_DIR" "lockfile wins over project config" \
