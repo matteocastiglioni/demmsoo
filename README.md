@@ -830,6 +830,9 @@ Demmsoo is free software, released under the GPL-2.0-only license. See
 [LICENSE](LICENSE) for the full text and [NOTICE](NOTICE) for the copyright
 notice.
 
+The Demmsoo name and logo are trademarks of Matteo Castiglioni and are not
+licensed under GPL-2.0-only; see [TRADEMARKS.md](TRADEMARKS.md).
+
 Demmsoo is an independent project, not affiliated with or endorsed by Docker,
 Inc. Docker and Docker Hub are trademarks of Docker, Inc.; all other
 trademarks belong to their respective owners.

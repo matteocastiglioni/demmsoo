@@ -156,3 +156,20 @@ duplicate-command check covers it.
 By submitting a pull request, you agree that your contributions will be
 licensed under the project license, GPL-2.0-only (see `LICENSE` and
 `NOTICE`).
+
+Please add a `Signed-off-by:` line to your commits (Developer Certificate of
+Origin, https://developercertificate.org/):
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+This certifies that you wrote the contribution or have the right to submit it
+under the project license. It is not a copyright assignment: you keep your
+copyright.
+
+## Code of conduct
+
+Participation in this project is governed by the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report unacceptable behavior to
+hello@demmsoo.com.
