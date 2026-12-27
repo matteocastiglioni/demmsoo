@@ -160,7 +160,7 @@
             font-size: 0.85rem; color: var(--muted);
             display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
         }
-        footer nav { display: flex; gap: 20px; }
+        footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
         footer .disclaimer {
             flex-basis: 100%;
             margin: 0;
@@ -266,12 +266,13 @@
             </section>
         </main>
         <footer>
-            <span>Demmsoo is free software, GPL-2.0-only.</span>
+            <span>Demmsoo is free software, GPL-2.0-only. This website is &copy; <span id="copyright-year">2026</span> Matteo Castiglioni.</span>
             <nav>
                 <a href="https://github.com/matteocastiglioni/demmsoo">GitHub</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/README.md">Docs</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md">Contributing</a>
-                <a href="LICENSE.txt" target="_blank" rel="noopener noreferrer">License</a>
+                <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Tool license</a>
+                <a href="LICENSE.txt" target="_blank" rel="noopener noreferrer">Website license</a>
                 <a href="privacy.html">Privacy</a>
             </nav>
             <p class="disclaimer">
@@ -317,6 +318,9 @@
                 setTimeout(() => { button.textContent = original; }, 1500);
             });
         }
+
+        // Keep the copyright year current without editing the page every year
+        document.getElementById('copyright-year').textContent = new Date().getFullYear();
 
         // Background: interactive dot grid, masked behind the text column and faded out after the hero
         (function () {
