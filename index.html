@@ -6,10 +6,28 @@
     <title>Demmsoo - Run any tool as a local command</title>
     <meta name="description" content="Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub. Run php, node, composer or anything published there without installing it.">
     <link rel="icon" type="image/svg+xml" href="logo.svg">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
+        @font-face {
+            font-family: 'Space Grotesk';
+            font-style: normal;
+            font-weight: 400 700;
+            font-display: swap;
+            src: url('fonts/space-grotesk-latin.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'IBM Plex Mono';
+            font-style: normal;
+            font-weight: 400;
+            font-display: swap;
+            src: url('fonts/ibm-plex-mono-400-latin.woff2') format('woff2');
+        }
+        @font-face {
+            font-family: 'IBM Plex Mono';
+            font-style: normal;
+            font-weight: 500;
+            font-display: swap;
+            src: url('fonts/ibm-plex-mono-500-latin.woff2') format('woff2');
+        }
         :root {
             color-scheme: light;
             --paper: #fcfcfa;
@@ -248,11 +266,13 @@
             </section>
         </main>
         <footer>
-            <span>Demmsoo is free software, GPL-2.0.</span>
+            <span>Demmsoo is free software, GPL-2.0-only.</span>
             <nav>
                 <a href="https://github.com/matteocastiglioni/demmsoo">GitHub</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/README.md">Docs</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md">Contributing</a>
+                <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/LICENSE">License</a>
+                <a href="privacy.html">Privacy</a>
             </nav>
             <p class="disclaimer">
                 Demmsoo is an independent project, not affiliated with or endorsed by Docker, Inc.
