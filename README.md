@@ -578,6 +578,7 @@ servers and add the correct port mapping and listening address.
 Supported, among others:
 
 - PHP built-in server (`-S`);
+- Python `http.server` (`python -m http.server`);
 - Vite and Vite Preview;
 - Next.js;
 - Angular CLI;
@@ -594,6 +595,7 @@ Examples that do not require explicit `--demmsoo-port`:
 
 ```bash
 php -S 127.0.0.1:8000
+python -m http.server 8000
 npx vite --host 127.0.0.1 --port 5173
 npx next dev --hostname 127.0.0.1 --port 3000
 npm run dev

@@ -812,6 +812,62 @@ run_case "npm run without a script name is left untouched" \
 
 rm -f "$TMP_DIR/npm_script.txt"
 
+# --- Python http.server adapter ----------------------------------------------
+
+run_case "python -m http.server publishes the default port" \
+    "demmsoo: serving on http://127.0.0.1:8000
+$prefix -p 127.0.0.1:8000:8000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server" \
+    python -m http.server
+
+run_case "python -m http.server with --bind uses the default port" \
+    "demmsoo: serving on http://127.0.0.1:8000
+$prefix -p 127.0.0.1:8000:8000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server --bind 0.0.0.0" \
+    python -m http.server --bind 127.0.0.1
+
+run_case "python -m http.server uses the positional port" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server 8123" \
+    python -m http.server 8123
+
+run_case "python -m http.server normalizes the bind address" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server 8123 --bind 0.0.0.0" \
+    python -m http.server 8123 --bind 127.0.0.1
+
+run_case "python -m http.server normalizes --bind=VALUE" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server --bind=0.0.0.0 8123" \
+    python -m http.server --bind=127.0.0.1 8123
+
+run_case "python -m http.server normalizes -bVALUE" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server -b0.0.0.0 8123" \
+    python -m http.server -b127.0.0.1 8123
+
+run_case "python3 -m http.server is detected as well" \
+    "demmsoo: serving on http://127.0.0.1:9000
+$prefix -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server --bind 0.0.0.0 9000" \
+    python3 -m http.server --bind localhost 9000
+
+run_case "python -mhttp.server attached form is detected" \
+    "demmsoo: serving on http://127.0.0.1:8000
+$prefix -p 127.0.0.1:8000:8000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -mhttp.server" \
+    python -mhttp.server
+
+run_case "python -m http.server skips option values when reading the port" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server --directory /tmp -p HTTP/1.1 8123" \
+    python -m http.server --directory /tmp -p HTTP/1.1 8123
+
+run_case "python -m http.server respects --demmsoo-port" \
+    "demmsoo: serving on http://127.0.0.1:9000
+$prefix -p 127.0.0.1:9000:9000 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m http.server 8123" \
+    python --demmsoo-port 9000 -m http.server 8123
+
+run_case "python -m json.tool is not a server" \
+    "$prefix -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python -m json.tool" \
+    python -m json.tool
+
 # --- Tool hooks --------------------------------------------------------------
 
 HOOK_DIR="$TMP_DIR/hook-proj"

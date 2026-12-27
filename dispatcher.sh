@@ -2249,6 +2249,72 @@ normalize_listen_options() {
     server_active=true
 }
 
+normalize_python_http_server_options() {
+    local -a arguments=("${command_args[@]}")
+    local index argument value
+    local module_index=-1
+    local port=''
+
+    # Locate the http.server module: "-m http.server" or "-mhttp.server".
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        if [[ $argument == '-m' && ${arguments[index + 1]:-} == 'http.server' ]]; then
+            module_index=$((index + 1))
+            break
+        elif [[ $argument == '-mhttp.server' ]]; then
+            module_index=$index
+            break
+        fi
+    done
+
+    if ((module_index < 0)); then
+        return 0
+    fi
+
+    # Scan the arguments after the module: normalize the bind address and
+    # read the positional port. Options that take a value are skipped so
+    # their value is not mistaken for the port.
+    for ((index = module_index + 1; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        case "$argument" in
+        -b | --bind)
+            value="${arguments[index + 1]:-}"
+            if [[ -n $value && $value != -* ]]; then
+                command_args[index + 1]="$(normalize_host "$value")"
+                index=$((index + 1))
+            fi
+            ;;
+        --bind=*)
+            command_args[index]="--bind=$(normalize_host "${argument#*=}")"
+            ;;
+        -b=*)
+            command_args[index]="-b=$(normalize_host "${argument#*=}")"
+            ;;
+        -b?*)
+            command_args[index]="-b$(normalize_host "${argument#-b}")"
+            ;;
+        -d | --directory | -p | --protocol)
+            index=$((index + 1))
+            ;;
+        --directory=* | --protocol=* | -d=* | -p=*) ;;
+        -*) ;;
+        *)
+            if [[ -z $port ]] && is_valid_port "$argument"; then
+                port="$argument"
+            fi
+            ;;
+        esac
+    done
+
+    if [[ -z $port ]]; then
+        port="$SERVER_PORT"
+    fi
+    is_valid_port "$port" || error "Could not determine a valid port for adapter $ADAPTER. Use --demmsoo-port explicitly."
+    ensure_publish_for_port "$port"
+    server_active=true
+    return 0
+}
+
 adapt_server_endpoint() {
     local trigger="$1"
     local -a arguments=("${command_args[@]}")
@@ -2423,6 +2489,8 @@ if [[ -n $ADAPTER ]]; then
     set_adapter_spec
     if [[ $ADAPTER == serve ]]; then
         normalize_listen_options
+    elif [[ $ADAPTER == python-http-server ]]; then
+        normalize_python_http_server_options
     else
         normalize_standard_server_options
     fi

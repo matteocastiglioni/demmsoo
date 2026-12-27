@@ -161,6 +161,13 @@ demmsoo_adapter_spec() {
         ADAPTER_PORT_SHORT=''
         ADAPTER_SERVER_PORT=8080
         ;;
+    python-http-server)
+        ADAPTER_HOST_LONG='--bind'
+        ADAPTER_HOST_SHORT='-b'
+        ADAPTER_PORT_LONG=''
+        ADAPTER_PORT_SHORT=''
+        ADAPTER_SERVER_PORT=8000
+        ;;
     serve)
         ADAPTER_HOST_LONG='--listen'
         ADAPTER_HOST_SHORT='-l'
