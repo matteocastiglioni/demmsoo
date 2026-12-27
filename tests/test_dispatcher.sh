@@ -587,6 +587,31 @@ run_case "python3 keeps serving the pinned tool" \
     "$prefix -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.11-alpine python -c print(7)" \
     python3 -c "print(7)"
 
+# A pin stores only the image: the base definition (hooks, adapters, cache)
+# stays in the registry and keeps working after the pin.
+run_case "pinned python keeps the http.server adapter" \
+    "demmsoo: serving on http://127.0.0.1:8123
+$prefix -p 127.0.0.1:8123:8123 -v $workdir:$workdir -w $workdir -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.11-alpine python -m http.server 8123" \
+    python -m http.server 8123
+
+"$DISPATCHER" demmsoo add node --image node:20-alpine >/dev/null
+
+run_case "pinned node keeps the vite adapter" \
+    "demmsoo: serving on http://127.0.0.1:5173
+$prefix -p 127.0.0.1:5173:5173 -v $workdir:$workdir -w $workdir -e SHELL=/bin/sh -e HOME=/tmp node:20-alpine node vite dev --host 0.0.0.0 --port 5173" \
+    node vite dev
+
+total=$((total + 1))
+if grep -Fq '[node]' "$FAKE_HOME/.config/demmsoo/custom-tools.ini" &&
+    ! grep -Fq 'server_adapters' "$FAKE_HOME/.config/demmsoo/custom-tools.ini"; then
+    printf 'PASS %s\n' "a pin stores only the image"
+else
+    printf 'FAIL %s\n' "a pin stores only the image"
+    failures=$((failures + 1))
+fi
+
+"$DISPATCHER" demmsoo remove node >/dev/null
+
 # The saved pin is data: without the pin overriden by a project manifest,
 # every project uses it.
 run_case "pin persists across invocations" \

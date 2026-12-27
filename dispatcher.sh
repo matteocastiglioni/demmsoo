@@ -321,7 +321,7 @@ demmsoo_apply_manifest_project() {
 load_custom_tools() {
     [[ -f $DEMMSOO_CUSTOM_TOOLS ]] || return 0
     demmsoo_parse_ini "$DEMMSOO_CUSTOM_TOOLS"
-    local index section pin
+    local index section pin function_definition
     for ((index = 0; index < ${#INI_SECTIONS[@]}; index++)); do
         section="${INI_SECTIONS[index]}"
         [[ $section =~ ^[a-z][a-z0-9_-]*$ ]] || continue
@@ -336,16 +336,43 @@ load_custom_tools() {
         eval "PIN_KEYS_$pin=(\"\${INI_KEYS_$pin[@]}\")"
         # shellcheck disable=SC1087
         eval "PIN_VALUES_$pin=(\"\${INI_VALUES_$pin[@]}\")"
-        eval "demmsoo_tool_${section}() { demmsoo_replay_custom '$section' \"\$@\"; }"
+        # A section for a tool that already has a definition (registry or
+        # project) is a pin: keep the base definition (hooks, adapters, ...)
+        # and apply the stored fields on top. A section for an unknown tool
+        # defines a custom tool from scratch.
+        if declare -F "demmsoo_tool_${section}" >/dev/null &&
+            ! declare -f "demmsoo_tool_${section}" | grep -Fq 'demmsoo_replay_custom'; then
+            if ! declare -F "demmsoo_base_tool_${section}" >/dev/null; then
+                function_definition="$(declare -f "demmsoo_tool_${section}")"
+                function_definition="${function_definition/demmsoo_tool_${section}/demmsoo_base_tool_${section}}"
+                eval "$function_definition"
+            fi
+            eval "demmsoo_tool_${section}() { demmsoo_base_tool_${section} \"\$@\"; demmsoo_apply_pin_section '$section'; }"
+        else
+            eval "demmsoo_tool_${section}() { demmsoo_replay_custom '$section' \"\$@\"; }"
+        fi
     done
     INI_SECTIONS=()
+}
+
+# Apply the stored fields of one custom-tools section to the current TOOL_*
+# state. Used by the pin wrapper (on top of the base definition) and by the
+# custom replay (after resetting the fields).
+demmsoo_apply_pin_section() {
+    local tool="$1" position
+    for position in "${!PIN_INDEX[@]}"; do
+        if [[ ${PIN_SECTIONS[position]} == "$tool" ]]; then
+            demmsoo_apply_ini_section "$tool" "${PIN_INDEX[position]}" 'PIN'
+            return 0
+        fi
+    done
+    return 0
 }
 
 # Replay one custom definition: called as the body of the generated
 # demmsoo_tool_<name> function.
 demmsoo_replay_custom() {
     local tool="$1"
-    local position
     # The generated function carries the identity fields, then the stored
     # section applies its (possibly empty) list of overrides. Every field
     # is reset first: the function may be called after another definition.
@@ -365,12 +392,7 @@ demmsoo_replay_custom() {
     TOOL_SERVER_ADAPTERS=()
     TOOL_HOOKS=()
     TOOL_RUN=()
-    for position in "${!PIN_INDEX[@]}"; do
-        if [[ ${PIN_SECTIONS[position]} == "$tool" ]]; then
-            demmsoo_apply_ini_section "$tool" "${PIN_INDEX[position]}" 'PIN'
-            return 0
-        fi
-    done
+    demmsoo_apply_pin_section "$tool"
 }
 
 # Snapshot the current TOOL_* state of one command into the custom-tools
@@ -379,7 +401,7 @@ demmsoo_replay_custom() {
 # defaults are stored, for a brand-new custom tool; otherwise the full
 # state is stored, for a pin of an existing tool.
 custom_tool_snapshot() {
-    local tool="$1" override_only="${2:-}"
+    local tool="$1" mode="${2:-full}"
     local index found='' entry key_index
     mkdir -p "$(dirname "$DEMMSOO_CUSTOM_TOOLS")"
 
@@ -410,45 +432,50 @@ custom_tool_snapshot() {
     local -a lines=()
     lines+=("[$tool]")
     lines+=("image = $TOOL_IMAGE")
-    # Without its own entrypoint the dispatcher passes the command args
-    # verbatim, which is the right default for a generic custom image; a
-    # pin of an existing tool keeps its explicit container_command.
-    if [[ -n $TOOL_CONTAINER_COMMAND && (-z $override_only || $TOOL_CONTAINER_COMMAND != "$tool") ]]; then
-        lines+=("container_command = $TOOL_CONTAINER_COMMAND")
-    fi
-    # A pinned tool may serve more than one command (python/python3): the
-    # replay must rebuild the same command list.
-    for entry in "${TOOL_COMMANDS[@]}"; do
-        if [[ $entry != "$tool" ]]; then
-            lines+=("commands[] = $entry")
+    # A pin of an existing tool stores only the image: the base definition
+    # (hooks, adapters, cache, ...) stays in the registry and is applied by
+    # the pin wrapper. A custom tool stores its full definition.
+    if [[ $mode != 'pin-only' ]]; then
+        # Without its own entrypoint the dispatcher passes the command args
+        # verbatim, which is the right default for a generic custom image; a
+        # pin of an existing tool keeps its explicit container_command.
+        if [[ -n $TOOL_CONTAINER_COMMAND && ($mode != 'override-only' || $TOOL_CONTAINER_COMMAND != "$tool") ]]; then
+            lines+=("container_command = $TOOL_CONTAINER_COMMAND")
         fi
-    done
-    if [[ -n $TOOL_ENTRYPOINT ]]; then
-        lines+=("entrypoint = $TOOL_ENTRYPOINT")
-    fi
-    if [[ $TOOL_USER != 'host' ]]; then
-        lines+=("user = $TOOL_USER")
-    fi
-    for entry in "${TOOL_ENV[@]}"; do
-        lines+=("env[] = $entry")
-    done
-    for entry in "${TOOL_MOUNTS[@]}"; do
-        lines+=("mounts[] = $entry")
-    done
-    if [[ -n $TOOL_CACHE_NAME ]]; then
-        lines+=("cache_name = $TOOL_CACHE_NAME")
-        lines+=("cache_mount = $TOOL_CACHE_MOUNT")
-        for entry in "${TOOL_CACHE_ENV[@]}"; do
-            lines+=("cache_env[] = $entry")
+        # A pinned tool may serve more than one command (python/python3): the
+        # replay must rebuild the same command list.
+        for entry in "${TOOL_COMMANDS[@]}"; do
+            if [[ $entry != "$tool" ]]; then
+                lines+=("commands[] = $entry")
+            fi
+        done
+        if [[ -n $TOOL_ENTRYPOINT ]]; then
+            lines+=("entrypoint = $TOOL_ENTRYPOINT")
+        fi
+        if [[ $TOOL_USER != 'host' ]]; then
+            lines+=("user = $TOOL_USER")
+        fi
+        for entry in "${TOOL_ENV[@]}"; do
+            lines+=("env[] = $entry")
+        done
+        for entry in "${TOOL_MOUNTS[@]}"; do
+            lines+=("mounts[] = $entry")
+        done
+        if [[ -n $TOOL_CACHE_NAME ]]; then
+            lines+=("cache_name = $TOOL_CACHE_NAME")
+            lines+=("cache_mount = $TOOL_CACHE_MOUNT")
+            for entry in "${TOOL_CACHE_ENV[@]}"; do
+                lines+=("cache_env[] = $entry")
+            done
+        fi
+        if [[ -n $TOOL_SERVER_TRIGGER ]]; then
+            lines+=("server_trigger = $TOOL_SERVER_TRIGGER")
+            lines+=("server_engine = $TOOL_SERVER_ENGINE")
+        fi
+        for entry in "${TOOL_SERVER_ADAPTERS[@]}"; do
+            lines+=("server_adapters[] = $entry")
         done
     fi
-    if [[ -n $TOOL_SERVER_TRIGGER ]]; then
-        lines+=("server_trigger = $TOOL_SERVER_TRIGGER")
-        lines+=("server_engine = $TOOL_SERVER_ENGINE")
-    fi
-    for entry in "${TOOL_SERVER_ADAPTERS[@]}"; do
-        lines+=("server_adapters[] = $entry")
-    done
     lines+=('')
 
     {
@@ -1598,11 +1625,14 @@ handle_demmsoo_add() {
         fi
         TOOL_IMAGE="$image_ref"
         if [[ -n $was_defined ]]; then
-            custom_tool_snapshot "$name"
+            if declare -f "demmsoo_tool_${name}" | grep -Fq 'demmsoo_replay_custom'; then
+                custom_tool_snapshot "$name"
+            else
+                custom_tool_snapshot "$name" pin-only
+            fi
         else
             custom_tool_snapshot "$name" override-only
         fi
-        eval "demmsoo_tool_${name}() { demmsoo_replay_custom '$name' \"\$@\"; }"
         requested+=("$name")
     done
 
