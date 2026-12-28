@@ -262,7 +262,7 @@ image = python:3.11-alpine
 # Extra environment variables and mounts.
 [composer]
 env[] = COMPOSER_DISABLE_NETWORK=1
-mounts[] = /tmp/shared:/shared:ro
+mounts[] = /path/to/project/shared:/shared:ro
 
 # Run the container as root (e.g. to install packages at runtime).
 [node]
@@ -288,6 +288,11 @@ Supported keys per tool section: `image`, `container_command`, `entrypoint`,
 `user`, `env[]`, `mounts[]`, `cache_name`, `cache_mount`, `cache_env[]`,
 `server_trigger`, `server_engine`, `server_adapters[]`. The `[project]`
 section supports `tools`.
+
+Because the manifest is untrusted data, `mounts[]` in `.demmsoo.ini` and
+`.demmsoo.lock` may only mount paths inside the project directory: a mount
+whose host side is outside it is rejected. Use `.demmsoo.sh` (approved with
+`demmsoo allow`) for any other host path.
 
 Hooks, custom tools with hooks, and `TOOL_RUN` build instructions are
 **code**, not data: they belong to `.demmsoo.sh` (see below). If you find
