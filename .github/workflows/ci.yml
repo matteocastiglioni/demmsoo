@@ -17,7 +17,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git fetch origin main --depth=1
-          tools/check-tool-pr.sh origin/main
+          # Run the base branch's copy of the check, not the pull request's:
+          # a PR must not be able to change the script that enforces its scope.
+          git show origin/main:tools/check-tool-pr.sh > "$RUNNER_TEMP/check-tool-pr.sh"
+          bash "$RUNNER_TEMP/check-tool-pr.sh" origin/main
 
       - name: Lint (ShellCheck + shfmt)
         run: |
