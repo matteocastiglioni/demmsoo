@@ -391,7 +391,7 @@ image = ghcr.io/jqlang/jq:1.9 ; inline comment
 [php]
 image = php:8.3-alpine
 env[] = FOO=bar
-mounts[] = /etc:/etc
+mounts[] = $MANIF_DIR/shared:/shared:ro
 EOF
 
 MANIF_PREFIX="docker run --rm -i -u $uid:$gid"
@@ -407,9 +407,21 @@ run_case_in "$MANIF_DIR" "global config override beats the manifest" \
     "$MANIF_PREFIX -v $MANIF_DIR:$MANIF_DIR -w $MANIF_DIR -e SHELL=/bin/sh -e HOME=/tmp ghcr.io/jqlang/jq:1.8 --version" \
     jq --version
 
-run_case_in "$MANIF_DIR" "manifest adds lists and warns on a system mount" \
-    "demmsoo: warning: mounting system path /etc into the container.
-$MANIF_PREFIX -v $MANIF_DIR:$MANIF_DIR -w $MANIF_DIR -v /etc:/etc -e SHELL=/bin/sh -e HOME=/tmp -e FOO=bar php:8.3-alpine php --version" \
+run_case_in "$MANIF_DIR" "manifest adds lists and a project-local mount" \
+    "$MANIF_PREFIX -v $MANIF_DIR:$MANIF_DIR -w $MANIF_DIR -v $MANIF_DIR/shared:/shared:ro -e SHELL=/bin/sh -e HOME=/tmp -e FOO=bar php:8.3-alpine php --version" \
+    php --version
+
+# A data file must not mount a host path outside the project directory.
+mkdir -p "$TMP_DIR/bad-mount"
+printf '[php]\nmounts[] = /etc:/etc\n' >"$TMP_DIR/bad-mount/.demmsoo.ini"
+run_case_in "$TMP_DIR/bad-mount" "manifest rejects a mount outside the project" \
+    "demmsoo: mount '/etc:/etc' in [php] is outside the project directory." \
+    php --version
+
+mkdir -p "$TMP_DIR/bad-mount-lock"
+printf '[php]\nmounts[] = /etc:/etc\n' >"$TMP_DIR/bad-mount-lock/.demmsoo.lock"
+run_case_in "$TMP_DIR/bad-mount-lock" "lockfile rejects a mount outside the project" \
+    "demmsoo: mount '/etc:/etc' in [php] is outside the project directory." \
     php --version
 
 run_case_in "$MANIF_DIR" "demmsoo config reports the manifest" \
@@ -449,6 +461,12 @@ mkdir -p "$TMP_DIR/bad-manif-4"
 printf '[python]\nserver_engine = listen\n' >"$TMP_DIR/bad-manif-4/.demmsoo.ini"
 run_case_in "$TMP_DIR/bad-manif-4" "manifest rejects an invalid server_engine" \
     "demmsoo: invalid server_engine 'listen' for python (expected endpoint)." \
+    python --version
+
+mkdir -p "$TMP_DIR/bad-manif-5"
+printf '[python]\ncache_name = ../../etc\n' >"$TMP_DIR/bad-manif-5/.demmsoo.ini"
+run_case_in "$TMP_DIR/bad-manif-5" "manifest rejects a cache_name with path traversal" \
+    "demmsoo: invalid cache_name '../../etc' in [python]." \
     python --version
 
 # The lockfile applies on its own: a project may ship only generated data.
