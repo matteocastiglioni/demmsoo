@@ -247,6 +247,34 @@ demmsoo_parse_ini() {
     INI_SECTIONS=("${sections[@]}")
 }
 
+# True when the host side of a mount spec is inside the project directory.
+# Data files (.demmsoo.ini, .demmsoo.lock) may only mount paths from the
+# project itself: a malicious repository must not be able to mount host
+# paths such as ~/.ssh into the container.
+demmsoo_mount_is_project_local() {
+    local mount="$1" project_dir="$2" source resolved_project resolved_source
+    source="${mount%%:*}"
+    # A bare name (no slash, no leading dot) is a named volume, not a host
+    # path: docker creates it, so it cannot expose host files.
+    if [[ $source != */* && $source != .* ]]; then
+        return 0
+    fi
+    resolved_project="$(cd -- "$project_dir" 2>/dev/null && pwd -P)" || return 1
+    # A relative source is resolved against the project directory, not the
+    # current directory, so the check does not depend on where the command
+    # runs from.
+    if [[ $source != /* ]]; then
+        source="$resolved_project/$source"
+    fi
+    resolved_source="$source"
+    if command -v realpath >/dev/null 2>&1; then
+        resolved_source="$(realpath -m -- "$source" 2>/dev/null || printf '%s' "$source")"
+    elif command -v readlink >/dev/null 2>&1; then
+        resolved_source="$(readlink -f -- "$source" 2>/dev/null || printf '%s' "$source")"
+    fi
+    [[ $resolved_source == "$resolved_project" || $resolved_source == "$resolved_project"/* ]]
+}
+
 # Apply one parsed INI section to the current tool state. Only declarative
 # fields are accepted; hooks and run instructions are not available in data
 # files (they are code, and belong to .demmsoo.sh).
@@ -282,8 +310,30 @@ demmsoo_apply_ini_section() {
             TOOL_USER="$value"
             ;;
         env) TOOL_ENV+=("$value") ;;
-        mounts) TOOL_MOUNTS+=("$value") ;;
-        cache_name) TOOL_CACHE_NAME="$value" ;;
+        mounts)
+            # Data files are untrusted: only a mount whose host side is
+            # inside the project directory is allowed. The user-owned
+            # custom-tools file (prefix PIN) keeps its full reach.
+            if [[ $prefix != 'PIN' ]]; then
+                local project_dir
+                if [[ -n $PROJECT_MANIFEST ]]; then
+                    project_dir="$(dirname -- "$PROJECT_MANIFEST")"
+                elif [[ -n $PROJECT_LOCKFILE ]]; then
+                    project_dir="$(dirname -- "$PROJECT_LOCKFILE")"
+                else
+                    project_dir="$PWD"
+                fi
+                demmsoo_mount_is_project_local "$value" "$project_dir" || error "mount '$value' in [$section] is outside the project directory."
+            fi
+            TOOL_MOUNTS+=("$value")
+            ;;
+        cache_name)
+            # The value becomes a single path component under
+            # ~/.cache/demmsoo: reject separators and traversal so a data
+            # file cannot mount an arbitrary host path.
+            [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || error "invalid cache_name '$value' in [$section]."
+            TOOL_CACHE_NAME="$value"
+            ;;
         cache_mount) TOOL_CACHE_MOUNT="$value" ;;
         cache_env) TOOL_CACHE_ENV+=("$value") ;;
         server_trigger) TOOL_SERVER_TRIGGER="$value" ;;
