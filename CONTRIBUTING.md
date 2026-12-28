@@ -22,7 +22,7 @@ cd demmsoo
 ./tests/test_dispatcher.sh
 ```
 
-Docker is required for the tests. The test suite uses a fake `docker`
+Docker is not required for the tests. The test suite uses a fake `docker`
 binary that records its arguments: nothing is pulled or executed for real.
 
 ## Repository layout
@@ -81,10 +81,29 @@ so no central list needs updating.
    tools/check-tool-pr.sh origin/main
    ```
 
-Rules and review policy for definitions are in
-[`tools/README.md`](tools/README.md). In short: plain `TOOL_*` assignments
-are data and are reviewed quickly; `TOOL_HOOKS` and `TOOL_RUN` execute code
-inside the container and are reviewed more strictly.
+Rules for a definition file:
+
+1. `definition.sh` defines one or more `demmsoo_tool_<name>` functions that
+   set the `TOOL_*` contract fields (the full field list is documented at
+   the top of `tools/core.sh` and in the main README under
+   [Overridable fields](README.md#overridable-fields)).
+2. One function per shim command: hooks and per-command overrides
+   (`.demmsoo.ini` sections, lockfile pins) are per command, so `node`,
+   `npm` and `npx` are three functions, not one with
+   `TOOL_COMMANDS=(node npm npx)`. Helpers shared by the definitions of the
+   directory (like `demmsoo_node_family`) stay in the same file, above the
+   functions that call them.
+3. `definition.sh` is the only file under `tools/<name>/` that is executed.
+   Anything else (`README.md`, examples, fixtures) is documentation and must
+   never be sourced.
+4. Every shim command must resolve to exactly one tool. `build.sh` fails
+   the build when two definitions declare the same command, so a PR is
+   checked before it can merge, not at runtime.
+
+Review policy: plain `TOOL_*` assignments are data and are accepted quickly.
+Code (`TOOL_HOOKS`, `TOOL_RUN`) executes inside the container or manipulates
+command arguments, and is reviewed more strictly: propose an assignment
+first, an escape hatch only when there is no other way.
 
 If the tool needs a dev-server adapter that is not in the built-in table
 (`demmsoo_adapter_spec` in `tools/core.sh`), open an issue first: adapters

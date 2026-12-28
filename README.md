@@ -109,7 +109,7 @@ curl -fsSL -o /tmp/demmsoo-install.sh \
 && bash /tmp/demmsoo-install.sh
 ```
 
-The installer supports pinning a version (`--ref v1.0`) and reinstalling
+The installer supports pinning a version (`--ref v1.5.0`) and reinstalling
 without confirmation (`--force`).
 
 Alternatively, clone the repository and install from source:
@@ -198,7 +198,7 @@ configuration every tool uses its default registry definition.
 | `~/.config/demmsoo/config.sh` | global: every project of this user | always trusted (user-owned) |
 | `.demmsoo.ini` (project directory or any parent) | single project, declarative | none needed: data, never executed |
 | `.demmsoo.sh` (project directory or any parent) | single project, executable | not trusted by default: approve with `demmsoo allow` |
-| `.demmsoo.lock` (next to the project files) | single project, images only | none needed: generated data, never executed |
+| `.demmsoo.lock` (project directory or any parent) | single project, images only | none needed: generated data, never executed |
 
 Resolution order, from lower to higher priority:
 
@@ -284,10 +284,10 @@ Format rules:
   escapes);
 - unknown keys are an error, so typos never pass silently.
 
-Supported keys per tool section: `image`, `container_command`, `entrypoint`,
-`user`, `env[]`, `mounts[]`, `cache_name`, `cache_mount`, `cache_env[]`,
-`server_trigger`, `server_engine`, `server_adapters[]`. The `[project]`
-section supports `tools`.
+Supported keys per tool section: `image`, `container_command`, `commands[]`,
+`entrypoint`, `user`, `env[]`, `mounts[]`, `cache_name`, `cache_mount`,
+`cache_env[]`, `server_trigger`, `server_engine`, `server_adapters[]`. The
+`[project]` section supports `tools`.
 
 Because the manifest is untrusted data, `mounts[]` in `.demmsoo.ini` and
 `.demmsoo.lock` may only mount paths inside the project directory: a mount
@@ -436,7 +436,8 @@ lockfile are not affected: they are data and never executed.
 
 #### Lockfile
 
-`demmsoo lock` writes `.demmsoo.lock` next to the project files and pins the
+`demmsoo lock` writes `.demmsoo.lock` in the project directory (next to
+`.demmsoo.sh` when present, otherwise in the current directory) and pins the
 image of every tool (or of the listed tools only) using the local image ID
 when the image is already present:
 
@@ -516,10 +517,12 @@ node -e 'console.log(process.argv[1])' 'value with spaces'
 The shims support:
 
 - `--demmsoo-root` or `--ler`: runs the process in the container as root;
-- `--demmsoo-port PORT`: publishes the same host/container port;
-- `--demmsoo-port HOST_PORT:CONTAINER_PORT`: publishes different ports;
+- `--demmsoo-port PORT` or `--lep PORT`: publishes the same host/container port;
+- `--demmsoo-port HOST_PORT:CONTAINER_PORT` or `--lep HOST_PORT:CONTAINER_PORT`:
+  publishes different ports;
 - `--demmsoo-help` or `--leh`: shows the shim options;
-- `--`: ends the parsing of the shim options and is passed to the real command.
+- `--`: ends the parsing of the shim options; the arguments after it are passed
+  to the real command verbatim.
 
 `--help` and `-h` are not intercepted by the shim and are passed to the
 real command. To display the shim help use `--demmsoo-help` or
@@ -571,7 +574,9 @@ npx --demmsoo-port 5173 vite --host 127.0.0.1 --port 5173
 node --version
 ```
 
-Ports are not published automatically. This avoids conflicts when running normal CLI commands like `php --version` or `npm install`.
+Ports are not published automatically for normal CLI commands like
+`php --version` or `npm install`; detected development servers publish their
+port automatically (see [Automatic server detection](#automatic-server-detection)).
 Published ports are available only on `127.0.0.1` of the host, not on the
 other network interfaces. The server in the container must still
 listen on `0.0.0.0`, as in the PHP example.
@@ -693,9 +698,10 @@ configuration.
 
 Rules of the short form:
 
-- a **tag is mandatory**, for namespaced images too: `demmsoo add deno` and
-  `demmsoo add hashicorp/terraform` are errors, while `demmsoo add deno:2.0`
-  and `demmsoo add hashicorp/terraform:1.9` work. The image is never floating;
+- a **tag is mandatory** for single-segment names: `demmsoo add deno` is an
+  error, while `demmsoo add deno:2.0` works. Namespaced images without a tag
+  are accepted as written (`demmsoo add hashicorp/terraform`), so pin the tag
+  explicitly to keep the image from floating;
 - digests (`image@sha256:...`) and registry hosts with a port are not
   expressible in the short form: use the explicit form below;
 - nothing is pulled until the command is used for the first time.
@@ -810,16 +816,17 @@ This avoids re-downloading npm and Composer packages every time, without putting
 After installation:
 
 ```bash
-command -v php node npm npx composer
+command -v php node composer
 php --version
 node --version
-npm --version
-npx --version
 composer --version
 ```
 
 `command -v` should show the shims under `~/.local/bin`, while the
 real executables are resolved exclusively inside the containers.
+
+`npm` and `npx` are separate registry tools: add them with
+`demmsoo add npm npx` if you need them.
 
 ## Contributing
 

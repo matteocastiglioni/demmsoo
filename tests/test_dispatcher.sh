@@ -5,11 +5,9 @@
 # Automated tests for the demmsoo dispatcher and tool registry.
 #
 # Strategy:
-#   1. A fake `docker` binary records the exact arguments the dispatcher
-#      assembles, so pass-through semantics (empty TOOL_CONTAINER_COMMAND) are
-#      verifiable without running containers.
-#   2. Real smoke tests run the actual images for the registry tools to
-#      verify their entrypoints work as declared.
+#   A fake `docker` binary records the exact arguments the dispatcher
+#   assembles, so pass-through semantics (empty TOOL_CONTAINER_COMMAND) are
+#   verifiable without running containers or requiring Docker.
 #
 # Usage: ./tests/test_dispatcher.sh
 set -Eeuo pipefail

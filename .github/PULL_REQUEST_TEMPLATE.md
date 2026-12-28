@@ -26,7 +26,7 @@ For a new tool, the suggested title is: "add <name> to the curated registry".
 ## Checklist
 
 - [ ] `./build.sh --force` passes (including the duplicate-command check)
-- [ ] `bash tests/test_dispatcher.sh` passes (100 test cases)
+- [ ] `bash tests/test_dispatcher.sh` passes (all test cases)
 - [ ] Lint passes:
 
   ```bash
