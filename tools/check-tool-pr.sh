@@ -23,13 +23,25 @@ set -Eeuo pipefail
 
 base="${1:-${CHECK_BASE:-origin/main}}"
 
-# Collect the changed files of the pull request. The three-dot form diffs
-# from the merge base, so unrelated commits already on the base branch do
-# not pollute the result. When the ref is missing (shallow clone, local
-# run), fall back to the two-dot form against the local branch.
-if ! changed="$(git diff --name-only "$base...HEAD" 2>/dev/null)"; then
-	changed="$(git diff --name-only "${base#origin/}...HEAD" 2>/dev/null)" || changed="$(git diff --name-only HEAD)"
+# Resolve the diff range once. The three-dot form diffs from the merge base,
+# so unrelated commits already on the base branch do not pollute the result.
+# When the ref is missing (shallow clone, local run), fall back to the local
+# branch name. If neither resolves, fail closed: a missing base ref must not
+# silently disable the check.
+diff_range=''
+for candidate in "$base...HEAD" "${base#origin/}...HEAD"; do
+	if git rev-parse --verify --quiet "${candidate%...HEAD}" >/dev/null 2>&1; then
+		diff_range="$candidate"
+		break
+	fi
+done
+if [[ -z $diff_range ]]; then
+	printf 'check-tool-pr: cannot resolve base ref %s; refusing to skip the check.\n' "$base" >&2
+	exit 1
 fi
+
+# Collect the changed files of the pull request.
+changed="$(git diff --name-only "$diff_range")"
 # No tool definition in the diff: nothing to enforce.
 if ! grep -q '^tools/.*/definition\.sh$' <<<"$changed"; then
 	exit 0
@@ -37,8 +49,10 @@ fi
 
 # The tool directories whose definition file is ADDED by the PR. Modifying
 # an existing tool's definition is a change to shared, curated code and
-# belongs to a maintainer-reviewed PR, not to a tool PR.
-added_defs="$(git diff --name-only --diff-filter=A "$base...HEAD" | grep '^tools/[^/]*/definition\.sh$' || true)"
+# belongs to a maintainer-reviewed PR, not to a tool PR. A rename counts as
+# an addition: otherwise a PR could add a tool directory by renaming an
+# existing definition and skip the check.
+added_defs="$(git diff --name-only --diff-filter=AR "$diff_range" | grep '^tools/[^/]*/definition\.sh$' || true)"
 
 # No tool definition added: nothing to enforce.
 if [[ -z $added_defs ]]; then
@@ -47,13 +61,16 @@ fi
 
 tool_dirs="$(sed 's|^tools/||; s|/definition\.sh$||' <<<"$added_defs" | sort -u)"
 
-# Every file under tools/ must belong to one of the added tool directories.
-violations="$(grep '^tools/' <<<"$changed" | while IFS= read -r file; do
+# Every changed file must belong to one of the added tool directories: a
+# tool PR may not touch shared files (dispatcher.sh, build.sh, CI, ...)
+# either, not only the other files under tools/.
+violations="$(while IFS= read -r file; do
+	[[ -n $file ]] || continue
 	dir="$(sed 's|^tools/||; s|/.*$||' <<<"$file")"
-	if ! grep -qx "$dir" <<<"$tool_dirs"; then
+	if [[ $file != tools/*/* ]] || ! grep -qx "$dir" <<<"$tool_dirs"; then
 		printf '%s\n' "$file"
 	fi
-done)"
+done <<<"$changed")"
 
 if [[ -n $violations ]]; then
 	{
