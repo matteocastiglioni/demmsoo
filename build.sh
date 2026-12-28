@@ -355,6 +355,13 @@ write_file() {
     local mode="${3:-755}"
     local temporary_file
 
+    # Refuse to replace a symlink: mv -f would follow it, and a symlink to a
+    # directory would move the file outside ~/.local/bin.
+    if [[ -L $destination ]]; then
+        printf 'Error: refusing to overwrite the symlink %s\n' "$destination" >&2
+        return 1
+    fi
+
     temporary_file="$(mktemp "${destination}.XXXXXX")"
     printf '%s\n' "$content" >"$temporary_file"
     chmod "$mode" "$temporary_file"
