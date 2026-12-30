@@ -30,6 +30,7 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
   - [Running one-off commands](#running-one-off-commands)
   - [Removing a tool](#removing-a-tool)
 - [Cache](#cache)
+- [Container behavior](#container-behavior)
 - [Security and limitations](#security-and-limitations)
 - [Verification](#verification)
 - [Contributing](#contributing)
@@ -799,6 +800,31 @@ Caches are kept on the host under:
 ```
 
 This avoids re-downloading npm and Composer packages every time, without putting caches or configurations in the mounted project.
+
+## Container behavior
+
+Each command runs in a new container. Only the project directory and the cache
+directories survive the command.
+
+- The container `HOME` is `/tmp`. Files written to `$HOME` are lost when the
+  command exits.
+- `pip install` without `--target`, `npm install -g` and `python -m venv` write
+  to `$HOME` or to a path inside the container. They do not persist. Install
+  packages into the project directory instead.
+- A virtual environment created inside the container points to a container path.
+  It does not work on the host.
+- Host environment variables do not reach the container. Declare the variables a
+  tool needs with `env[]` in `.demmsoo.ini` or `.demmsoo.sh`.
+- A section in `.demmsoo.ini` matches the command name, not the tool name.
+  `[python]` applies to `python`. `[python3]` applies to `python3`.
+- Demmsoo starts one container per command. It has no compose support and no
+  shared network. A service that needs MySQL or Redis needs a separate
+  `compose.yaml`.
+- The registry images contain only their default extensions. For PHP extensions
+  such as `gd`, `intl`, `pdo_mysql` or `redis`, pin an image with
+  `demmsoo add php --image IMAGE`.
+- Xdebug is not in the default PHP image. Use a custom image that contains
+  Xdebug, and set `XDEBUG_MODE` and the client host with `env[]`.
 
 ## Security and limitations
 
