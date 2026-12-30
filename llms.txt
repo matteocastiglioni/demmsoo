@@ -204,5 +204,4 @@ Host caches live under `~/.cache/demmsoo/node`, `~/.cache/demmsoo/composer` and
 - [README](https://github.com/matteocastiglioni/demmsoo/blob/main/README.md)
 - [Contributing](https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md)
 - [Security policy](https://github.com/matteocastiglioni/demmsoo/blob/main/SECURITY.md)
-- [Threat model](https://github.com/matteocastiglioni/demmsoo/blob/main/THREAT-MODEL.md)
 - [Issues](https://github.com/matteocastiglioni/demmsoo/issues)
