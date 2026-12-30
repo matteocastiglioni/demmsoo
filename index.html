@@ -5,7 +5,115 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Demmsoo - Run any tool as a local command</title>
     <meta name="description" content="Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub. Run php, node, composer or anything published there without installing it.">
+    <link rel="canonical" href="https://www.demmsoo.com/">
+    <link rel="describedby" type="text/markdown" href="/llms.txt">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Demmsoo">
+    <meta property="og:title" content="Demmsoo - Run any tool as a local command">
+    <meta property="og:description" content="Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub. Run php, node, composer or anything published there without installing it.">
+    <meta property="og:url" content="https://www.demmsoo.com/">
+    <meta property="og:image" content="https://www.demmsoo.com/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Demmsoo logo and the line: Run any tool as a local command.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Demmsoo - Run any tool as a local command">
+    <meta name="twitter:description" content="Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub. Run php, node, composer or anything published there without installing it.">
+    <meta name="twitter:image" content="https://www.demmsoo.com/og-image.png">
     <link rel="icon" type="image/svg+xml" href="logo.svg">
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Demmsoo",
+        "url": "https://www.demmsoo.com/",
+        "description": "Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub. Run php, node, composer or anything published there without installing it.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux",
+        "license": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+        "isAccessibleForFree": true,
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        },
+        "sameAs": [
+            "https://github.com/matteocastiglioni/demmsoo"
+        ]
+    }
+    </script>
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            {
+                "@type": "Question",
+                "name": "Do IDEs and language servers find the tools?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Yes. The shims live in ~/.local/bin, so VS Code, PhpStorm and Neovim resolve php or node from the PATH. The project directory is mounted at the same path inside the container, so file paths match. Each invocation starts a container, so a language server or linter that runs on every save is slower than a native binary."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "Do dev servers work?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Yes. Vite, Next.js, the PHP built-in server, python -m http.server and others are detected automatically: the port is published on 127.0.0.1 and the listen address is set to 0.0.0.0. For anything else, pass --demmsoo-port and make the app listen on 0.0.0.0."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "Can I use PHP extensions like gd, intl or pdo_mysql?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "The registry image is php:8.4-alpine, which ships only the default extensions. Pin an image that includes what you need with demmsoo add php --image your/image:tag, or set image = in .demmsoo.ini."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "How do I use Xdebug?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Use an image that includes Xdebug, then set XDEBUG_MODE and the client host through env[] in .demmsoo.ini. The default php:8.4-alpine image ships without it."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "How do I run MySQL or Redis next to my app?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Keep a compose.yaml for databases and other long-running services, and use Demmsoo for the CLI tools. Demmsoo runs one container per command, with no shared network between them."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "How do I keep pip and npm installs?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Install into the project directory and they persist. The container is ephemeral and its HOME is /tmp, so pip install without --target, npm install -g and a venv created inside it are gone after the command. To keep a folder outside the project, point PYTHONPATH at it through env[] in .demmsoo.ini."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "How do I pass environment variables to a tool?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Declare the ones a tool needs with env[] in .demmsoo.ini or .demmsoo.sh. A section matches the command name: [python] applies to python, [python3] applies to python3. Nothing from your shell is passed by default."
+                }
+            },
+            {
+                "@type": "Question",
+                "name": "Is Demmsoo free?",
+                "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "Yes. The tool is GPL-2.0-only. Docker is the only requirement."
+                }
+            }
+        ]
+    }
+    </script>
     <style>
         @font-face {
             font-family: 'Space Grotesk';
@@ -155,6 +263,27 @@
         .features .row h3 { font-size: 1rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
         .features .row p { margin: 0; color: var(--muted); font-size: 0.95rem; }
         .features .row code { font-size: 0.85em; background: var(--chip); border-radius: 4px; padding: 1px 5px; }
+        .faq { padding: 56px 0 32px; }
+        .faq h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 8px; }
+        .faq details { border-top: 1px solid var(--line); }
+        .faq details:last-of-type { border-bottom: 1px solid var(--line); }
+        .faq summary {
+            display: flex; align-items: baseline; gap: 12px;
+            padding: 18px 0; cursor: pointer; list-style: none;
+            font-size: 1rem; font-weight: 700; letter-spacing: -0.01em;
+        }
+        .faq summary::-webkit-details-marker { display: none; }
+        .faq summary::before {
+            content: '+'; flex-shrink: 0; width: 1ch;
+            font-family: 'IBM Plex Mono', monospace; font-weight: 500;
+            color: var(--muted);
+        }
+        .faq details[open] summary::before { content: '-'; }
+        .faq summary:hover { color: var(--term-green); }
+        .faq summary:focus-visible { outline: 2px solid var(--term-green); outline-offset: 2px; }
+        .faq details p { margin: 0 0 18px; padding-left: calc(1ch + 12px); color: var(--muted); font-size: 0.95rem; }
+        .faq details p code { font-size: 0.85em; background: var(--chip); border-radius: 4px; padding: 1px 5px; }
+        .faq details p:last-child { margin-bottom: 22px; }
         footer {
             margin-top: 72px; padding: 32px 0 48px; border-top: 1px solid var(--line);
             font-size: 0.85rem; color: var(--muted);
@@ -256,7 +385,7 @@
                     <p>The current directory is mounted with the same path and your own UID/GID. Files created by the tools you run belong to you, not root.</p>
                 </div>
                 <div class="row">
-                    <h3>Fast and cached</h3>
+                    <h3>Downloaded once</h3>
                     <p>Images and package caches live on the host, so tools and dependencies are downloaded once and reused everywhere.</p>
                 </div>
                 <div class="row">
@@ -264,16 +393,52 @@
                     <p>Vite, Next.js, the PHP built-in server and many more are detected automatically: ports mapped, addresses adjusted.</p>
                 </div>
             </section>
+            <section class="faq">
+                <h2>Good to know</h2>
+                <details>
+                    <summary>Do IDEs and language servers find the tools?</summary>
+                    <p>Yes. The shims live in <code>~/.local/bin</code>, so VS Code, PhpStorm and Neovim resolve <code>php</code> or <code>node</code> from the PATH. The project directory is mounted at the same path inside the container, so file paths match. Each invocation starts a container, so a language server or linter that runs on every save is slower than a native binary.</p>
+                </details>
+                <details>
+                    <summary>Do dev servers work?</summary>
+                    <p>Yes. Vite, Next.js, the PHP built-in server, <code>python -m http.server</code> and others are detected automatically: the port is published on <code>127.0.0.1</code> and the listen address is set to <code>0.0.0.0</code>. For anything else, pass <code>--demmsoo-port</code> and make the app listen on <code>0.0.0.0</code>.</p>
+                </details>
+                <details>
+                    <summary>Can I use PHP extensions like gd, intl or pdo_mysql?</summary>
+                    <p>The registry image is <code>php:8.4-alpine</code>, which ships only the default extensions. Pin an image that includes what you need with <code>demmsoo add php --image your/image:tag</code>, or set <code>image =</code> in <code>.demmsoo.ini</code>.</p>
+                </details>
+                <details>
+                    <summary>How do I use Xdebug?</summary>
+                    <p>Use an image that includes Xdebug, then set <code>XDEBUG_MODE</code> and the client host through <code>env[]</code> in <code>.demmsoo.ini</code>. The default <code>php:8.4-alpine</code> image ships without it.</p>
+                </details>
+                <details>
+                    <summary>How do I run MySQL or Redis next to my app?</summary>
+                    <p>Keep a <code>compose.yaml</code> for databases and other long-running services, and use Demmsoo for the CLI tools. Demmsoo runs one container per command, with no shared network between them.</p>
+                </details>
+                <details>
+                    <summary>How do I keep pip and npm installs?</summary>
+                    <p>Install into the project directory and they persist. The container is ephemeral and its HOME is <code>/tmp</code>, so <code>pip install</code> without <code>--target</code>, <code>npm install -g</code> and a venv created inside it are gone after the command. To keep a folder outside the project, point <code>PYTHONPATH</code> at it through <code>env[]</code> in <code>.demmsoo.ini</code>.</p>
+                </details>
+                <details>
+                    <summary>How do I pass environment variables to a tool?</summary>
+                    <p>Declare the ones a tool needs with <code>env[]</code> in <code>.demmsoo.ini</code> or <code>.demmsoo.sh</code>. A section matches the command name: <code>[python]</code> applies to <code>python</code>, <code>[python3]</code> applies to <code>python3</code>. Nothing from your shell is passed by default.</p>
+                </details>
+                <details>
+                    <summary>Is Demmsoo free?</summary>
+                    <p>Yes. The tool is GPL-2.0-only. Docker is the only requirement.</p>
+                </details>
+            </section>
         </main>
         <footer>
             <span>Demmsoo is free software, GPL-2.0-only. This website is &copy; <span id="copyright-year">2026</span> Matteo Castiglioni.</span>
             <nav>
                 <a href="https://github.com/matteocastiglioni/demmsoo">GitHub</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/README.md">Docs</a>
+                <a href="llms.txt">llms.txt</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md">Contributing</a>
                 <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Tool license</a>
                 <a href="LICENSE.txt" target="_blank" rel="noopener noreferrer">Website license</a>
-                <a href="privacy.html">Privacy</a>
+                <a href="privacy">Privacy</a>
             </nav>
             <p class="disclaimer">
                 Demmsoo is an independent project, not affiliated with or endorsed by Docker, Inc.

@@ -1,0 +1,208 @@
+# Demmsoo
+
+> Demmsoo puts any tool on your PATH as a native command, pulled from Docker Hub.
+> Run php, node, composer or anything published there without installing it.
+
+Base URL: https://www.demmsoo.com/
+
+Demmsoo installs thin shims in `~/.local/bin`. Each shim runs the real executable
+inside a Docker container, with the current directory mounted at the same path
+and the host UID/GID. IDEs, editors and scripts find the tools in the PATH and
+run them. Each invocation starts a container, so a language server or linter
+that runs on every save is slower than a native binary.
+
+- Website: https://www.demmsoo.com/
+- Source: https://github.com/matteocastiglioni/demmsoo
+- License: GPL-2.0-only (the tool); the website is (c) Matteo Castiglioni
+- Requirements: Docker Engine 24.0+, Bash, `~/.local/bin` in PATH. Linux is the
+  primary platform; macOS is untested.
+
+### Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash
+```
+
+Then open a new terminal and add the tools you need:
+
+```bash
+demmsoo add php node composer
+php --version
+```
+
+Verify the installation:
+
+```bash
+command -v php node composer
+```
+
+`command -v` shows the shims under `~/.local/bin`; the real executables are
+resolved only inside the containers.
+
+### Uninstall
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash -s -- --uninstall
+```
+
+From a source checkout, `./build.sh --uninstall`. Optional flags: `--dry-run`,
+`--images` (also remove the base tool images), `--config` (also remove
+`~/.config/demmsoo`), `--force` (no confirmation prompt). Project files
+(`.demmsoo.ini`, `.demmsoo.sh`, `.demmsoo.lock`) are never touched.
+
+### Core commands
+
+| Command | What it does |
+|---|---|
+| `demmsoo add TOOL...` | Install shims for one or more registry tools |
+| `demmsoo add NAME:IMAGE_TAG` | Define a custom tool from any image; the command name is the last segment of the image reference |
+| `demmsoo add NAME --image IMAGE` | Pin a registered tool to an image, or define a custom tool with a complex reference |
+| `demmsoo list [--all]` | Show installed tools, or the whole registry |
+| `demmsoo search TERM` | Search Docker Hub for images |
+| `demmsoo run --image IMAGE -- CMD` | Run a one-off command in an arbitrary image |
+| `demmsoo remove TOOL... [--dry-run]` | Remove commands, images and cache of one or more tools; `--all` cleans up every registered tool |
+| `demmsoo config [COMMAND]` | Show where configuration is loaded from and how a command resolves |
+| `demmsoo allow [DIR]` | Approve a project's `.demmsoo.sh` (interactive) |
+| `demmsoo deny [DIR]` | Revoke that approval |
+| `demmsoo lock [TOOL...]` | Write `.demmsoo.lock`, pinning each tool's image (local image ID when available) |
+
+`demmsoo run` options: `--image IMAGE` / `-i` (required), `--entrypoint
+EXECUTABLE`, `--env KEY=VALUE` / `-e` (repeatable), `--mount
+HOST:CONTAINER[:ro]` / `-m` (repeatable), and `--` before the command.
+
+### Registry tools
+
+| Tool | Image | Commands |
+|---|---|---|
+| php | php:8.4-alpine | php |
+| node | node:22-alpine | node |
+| npm | node:22-alpine | npm |
+| npx | node:22-alpine | npx |
+| composer | composer:2 | composer |
+| python | python:3.12-alpine | python, python3 |
+| jq | ghcr.io/jqlang/jq:1.7.1 | jq |
+
+`node`, `npm` and `npx` are separate registry tools that share one image: add
+them with `demmsoo add node npm npx` if you need all three.
+
+Any other image can be added as a custom tool with `demmsoo add NAME:IMAGE_TAG`.
+A tag is mandatory for single-segment names (`demmsoo add deno` is an error,
+`demmsoo add deno:2.0` works). Namespaced images without a tag are accepted as
+written, so pin the tag explicitly to keep the image from floating. Digests and
+registry hosts with a port need the explicit form:
+`demmsoo add NAME --image IMAGE`.
+
+The registry is curated: every entry is verified by hand. To request a new tool,
+open an issue on GitHub with the tool name, the Docker image and the command it
+provides, or add a `tools/<name>/` directory in a pull request.
+
+### Shim options
+
+Options go immediately after the command name, before the real command's first
+argument.
+
+- `--demmsoo-root` / `--ler`: run the process as root in the container
+- `--demmsoo-port PORT` / `--lep PORT`: publish the same host and container port
+- `--demmsoo-port HOST:CONTAINER` / `--lep HOST:CONTAINER`: publish different ports
+- `--demmsoo-help` / `--leh`: show the shim options
+- `--`: stop parsing shim options; pass the rest verbatim
+
+`--help` and `-h` are passed to the real command, not intercepted.
+
+### Project configuration
+
+- `.demmsoo.ini` - declarative manifest, parsed as data and never executed. Safe
+  to commit and to use in CI without approval. Keys: `image`,
+  `container_command`, `commands[]`, `entrypoint`, `user`, `env[]`, `mounts[]`,
+  `cache_name`, `cache_mount`, `cache_env[]`, `server_trigger`, `server_engine`,
+  `server_adapters[]`. The `[project]` section registers extra tools.
+- `.demmsoo.sh` - shell configuration, sourced only after `demmsoo allow`
+  records the sha256 digest of its content. Needed for hooks, custom tools with
+  hooks, and `TOOL_RUN` build instructions.
+- `.demmsoo.lock` - pins the image of each tool (local image ID when
+  available), written by `demmsoo lock`. It wins over the image settings in
+  `.demmsoo.ini` and `.demmsoo.sh`.
+
+Global configuration lives in `~/.config/demmsoo/config.sh` and
+`~/.config/demmsoo/custom-tools.ini`. `config.sh` is plain shell code sourced on
+every run; each tool can be overridden with a `demmsoo_override_<command>`
+function that sets any `TOOL_*` field.
+
+Resolution order, from lower to higher priority: registry definition, global
+overrides, project manifest, project overrides (after `demmsoo allow`), lockfile
+pins.
+
+Overridable fields: `TOOL_NAME`, `TOOL_IMAGE`, `TOOL_COMMANDS`,
+`TOOL_CONTAINER_COMMAND`, `TOOL_ENTRYPOINT`, `TOOL_USER` (`host` or `root`),
+`TOOL_ENV`, `TOOL_MOUNTS`, `TOOL_CACHE_NAME`, `TOOL_CACHE_MOUNT`,
+`TOOL_CACHE_ENV`, `TOOL_SERVER_TRIGGER`, `TOOL_SERVER_ENGINE`,
+`TOOL_SERVER_ADAPTERS`, `TOOL_HOOKS`, `TOOL_RUN`.
+
+### Development servers
+
+Common dev servers are detected automatically: ports are published and the
+listen address is normalized to `0.0.0.0`. Supported servers include the PHP
+built-in server (`-S`), Python `http.server`, Vite, Next.js, Angular CLI,
+Webpack Dev Server, Rspack, Parcel, Storybook, Astro, Nuxt, SvelteKit, Vue CLI,
+Create React App, Docusaurus, Wrangler, `serve`, `http-server` and
+`browser-sync`.
+
+```bash
+php -S 127.0.0.1:8000
+python -m http.server 8000
+npx vite --host 127.0.0.1 --port 5173
+npm run dev
+```
+
+Published ports bind to `127.0.0.1` only. When a server is detected the shim
+prints the address to open on the host. If detection misses your server, pass
+`--demmsoo-port` explicitly and make the app listen on `0.0.0.0`.
+
+### Cache
+
+Host caches live under `~/.cache/demmsoo/node`, `~/.cache/demmsoo/composer` and
+`~/.cache/demmsoo/pip`. Images and package caches are downloaded once.
+
+### Limitations
+
+- Docker must be installed and the daemon running.
+- Each invocation starts a container, so a language server or linter that runs
+  on every save is slower than a native binary.
+- The container's `HOME` is `/tmp`, and the container is ephemeral. Packages
+  installed with `pip install` (without `--target`), `npm install -g`, or a
+  `python -m venv` created inside the container do not persist between
+  invocations. Install into the project directory instead, or set `PYTHONPATH`
+  through `env[]` in `.demmsoo.ini`.
+- Host environment variables are not forwarded into the container. Declare the
+  ones you need with `env[]` in `.demmsoo.ini` or `.demmsoo.sh`.
+- A `.demmsoo.ini` section matches the command name, not the tool name:
+  `[python]` applies to `python`, `[python3]` applies to `python3`.
+- One container per invocation. There is no compose or shared network between
+  tools, so a PHP app talking to MySQL or Redis needs a separate compose file.
+- Images ship only their default extensions. For PHP extensions such as `gd`,
+  `intl`, `pdo_mysql` or `redis`, pin a custom image with
+  `demmsoo add php --image ...`.
+- Xdebug needs a custom image that includes it, plus `XDEBUG_MODE` and
+  `client_host` set through `env[]`.
+
+### Security notes
+
+- `--demmsoo-root` can create files owned by root in the project.
+- The container has write access to the current directory, because it must be
+  able to create `node_modules`, `vendor` and other development artifacts.
+- `demmsoo run --mount` can mount any host path, including system directories.
+- The images use official tags; for reproducible environments pin versions and
+  digests through the manifest and the lockfile.
+- The approval of `.demmsoo.sh` protects against accidentally running an
+  unreviewed config, not against a malicious process already in your session.
+  Run `demmsoo allow` only on projects you have reviewed.
+- You are responsible for the third-party Docker images you run and for the host
+  paths you mount.
+
+## Links
+
+- [README](https://github.com/matteocastiglioni/demmsoo/blob/main/README.md)
+- [Contributing](https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md)
+- [Security policy](https://github.com/matteocastiglioni/demmsoo/blob/main/SECURITY.md)
+- [Threat model](https://github.com/matteocastiglioni/demmsoo/blob/main/THREAT-MODEL.md)
+- [Issues](https://github.com/matteocastiglioni/demmsoo/issues)
