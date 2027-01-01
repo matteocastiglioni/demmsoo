@@ -24,7 +24,7 @@ Install or remove the demmsoo command. Demmsoo runs developer tools
 (PHP, Node.js, Composer, ...) inside Docker containers, so nothing has
 to be installed on your machine.
 
-Installation writes only four small files into ~/.local/bin and adds
+Installation writes only five small files into ~/.local/bin and adds
 that directory to your PATH. No tool is preinstalled: run "demmsoo add php"
 when you need one, and its official image is downloaded on first use.
 
@@ -90,7 +90,7 @@ if [[ $UNINSTALL == true ]]; then
     notes=()
 
     # 1. Core files.
-    for f in "$BIN_PATH/demmsoo" "$BIN_PATH/.demmsoo-dispatcher" "$BIN_PATH/.demmsoo-tools.sh" "$BIN_PATH/.demmsoo-LICENSE"; do
+    for f in "$BIN_PATH/demmsoo" "$BIN_PATH/.demmsoo-dispatcher" "$BIN_PATH/.demmsoo-tools.sh" "$BIN_PATH/.demmsoo-LICENSE" "$BIN_PATH/.demmsoo-skill.md"; do
         if [[ -f $f ]]; then
             removals+=("file:$f")
         fi
@@ -102,7 +102,7 @@ if [[ $UNINSTALL == true ]]; then
         while IFS= read -r -d '' f; do
             if [[ -f $f && ! -L $f ]]; then
                 case "$f" in
-                "$BIN_PATH/demmsoo" | "$BIN_PATH/.demmsoo-dispatcher" | "$BIN_PATH/.demmsoo-tools.sh" | "$BIN_PATH/.demmsoo-LICENSE")
+                "$BIN_PATH/demmsoo" | "$BIN_PATH/.demmsoo-dispatcher" | "$BIN_PATH/.demmsoo-tools.sh" | "$BIN_PATH/.demmsoo-LICENSE" | "$BIN_PATH/.demmsoo-skill.md")
                     continue
                     ;;
                 esac
@@ -271,6 +271,18 @@ if [[ ! -f $DISPATCHER_FILE ]]; then
 fi
 DISPATCHER=$(cat "$DISPATCHER_FILE")
 
+# Embed the version: an explicit DEMMSOO_VERSION wins, then the git tag of
+# the checkout, then 'dev' (a source tarball without git metadata).
+if [[ -z ${DEMMSOO_VERSION:-} ]]; then
+    if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+        DEMMSOO_VERSION="$(git -C "$SCRIPT_DIR" describe --tags --always --dirty 2>/dev/null || true)"
+    fi
+fi
+DEMMSOO_VERSION="${DEMMSOO_VERSION:-dev}"
+version_placeholder="DEMMSOO_VERSION='dev'"
+version_value="DEMMSOO_VERSION='$DEMMSOO_VERSION'"
+DISPATCHER="${DISPATCHER//$version_placeholder/$version_value}"
+
 # The curated registry is assembled from tools/core.sh plus every tool
 # definition file tools/<name>/definition.sh, in a stable order (sorted by
 # directory name). The combined text is installed as one self-contained
@@ -375,10 +387,20 @@ if [[ ! -f $LICENSE_FILE ]]; then
 fi
 LICENSE_TEXT=$(cat "$LICENSE_FILE")
 
+# The agent skill is embedded in the installed files so "demmsoo skill
+# install" works offline and always matches the installed version.
+SKILL_FILE="$SCRIPT_DIR/skills/demmsoo/SKILL.md"
+if [[ ! -f $SKILL_FILE ]]; then
+    printf 'Error: skill file not found: %s\n' "$SKILL_FILE" >&2
+    exit 1
+fi
+SKILL_TEXT=$(cat "$SKILL_FILE")
+
 write_file "$BIN_PATH/demmsoo" "$SHIM"
 write_file "$BIN_PATH/.demmsoo-dispatcher" "$DISPATCHER"
 write_file "$BIN_PATH/.demmsoo-tools.sh" "$REGISTRY"
 write_file "$BIN_PATH/.demmsoo-LICENSE" "$LICENSE_TEXT" 644
+write_file "$BIN_PATH/.demmsoo-skill.md" "$SKILL_TEXT" 644
 
 shell_name="${SHELL##*/}"
 case "$shell_name" in

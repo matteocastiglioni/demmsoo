@@ -40,19 +40,22 @@ if [[ -z $diff_range ]]; then
 	exit 1
 fi
 
-# Collect the changed files of the pull request.
-changed="$(git diff --name-only "$diff_range")"
+# Collect the changed files of the pull request. Rename detection is off on
+# purpose: with it on, --name-only reports only the destination path, so a PR
+# could move a curated tool definition to a new directory and the deletion of
+# the original would never appear in the changed-file list.
+changed="$(git diff --name-only --no-renames "$diff_range")"
 # No tool definition in the diff: nothing to enforce.
-if ! grep -q '^tools/.*/definition\.sh$' <<<"$changed"; then
+if ! grep -q '^tools/[^/]*/definition\.sh$' <<<"$changed"; then
 	exit 0
 fi
 
 # The tool directories whose definition file is ADDED by the PR. Modifying
 # an existing tool's definition is a change to shared, curated code and
-# belongs to a maintainer-reviewed PR, not to a tool PR. A rename counts as
-# an addition: otherwise a PR could add a tool directory by renaming an
-# existing definition and skip the check.
-added_defs="$(git diff --name-only --diff-filter=AR "$diff_range" | grep '^tools/[^/]*/definition\.sh$' || true)"
+# belongs to a maintainer-reviewed PR, not to a tool PR. With --no-renames a
+# rename appears as a deletion plus an addition, so the deleted original is
+# reported as a violation instead of being hidden.
+added_defs="$(git diff --name-only --no-renames --diff-filter=AR "$diff_range" | grep '^tools/[^/]*/definition\.sh$' || true)"
 
 # No tool definition added: nothing to enforce.
 if [[ -z $added_defs ]]; then

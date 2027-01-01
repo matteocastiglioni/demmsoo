@@ -130,7 +130,11 @@ tar -xzf "$archive" -C "$temporary_directory/src" --strip-components=1
 
 printf 'Running build.sh...\n'
 cd "$temporary_directory/src"
-bash ./build.sh "${PASS_ARGS[@]}"
+if [[ $REF =~ ^v[0-9] ]]; then
+    DEMMSOO_VERSION="$REF" bash ./build.sh "${PASS_ARGS[@]}"
+else
+    bash ./build.sh "${PASS_ARGS[@]}"
+fi
 
 if [[ ${#PASS_ARGS[@]} -eq 0 ]]; then
     printf '\nDone. Open a new terminal or reload your shell configuration, then\ninstall the tools you need:\n'
