@@ -5,10 +5,86 @@
 set -Eeuo pipefail
 
 SELF_NAME="${0##*/}"
+# Replaced by build.sh with the release tag (or a git describe string).
+DEMMSOO_VERSION='dev'
+# Set by the global --quiet option: informational messages are suppressed,
+# errors and warnings are still printed.
+DEMMSOO_QUIET=false
+
+info() {
+    if [[ $DEMMSOO_QUIET != true ]]; then
+        printf 'demmsoo: %s\n' "$*"
+    fi
+}
+
+error_code() {
+    local code="$1"
+    shift
+    printf 'demmsoo: %s\n' "$*" >&2
+    exit "$code"
+}
 
 error() {
-    printf 'demmsoo: %s\n' "$*" >&2
-    exit 1
+    error_code 1 "$@"
+}
+
+usage_error() {
+    error_code 2 "$@"
+}
+
+approval_error() {
+    error_code 3 "$@"
+}
+
+docker_error() {
+    error_code 4 "$@"
+}
+
+require_docker() {
+    if ! command -v docker >/dev/null 2>&1; then
+        docker_error 'docker not found in PATH. Install Docker Engine 24.0 or newer.'
+    fi
+}
+
+# Escape a string for a JSON double-quoted value. Control characters are
+# emitted as \uXXXX so the output is always valid JSON.
+json_escape() {
+    local value="$1" out='' char code i
+    local LC_ALL=C
+    for ((i = 0; i < ${#value}; i++)); do
+        char="${value:i:1}"
+        if [[ $char == $'\\' ]]; then
+            out+=$'\\\\'
+        elif [[ $char == '"' ]]; then
+            out+='\"'
+        elif [[ $char == $'\n' ]]; then
+            out+='\n'
+        elif [[ $char == $'\r' ]]; then
+            out+='\r'
+        elif [[ $char == $'\t' ]]; then
+            out+='\t'
+        else
+            printf -v code '%d' "'$char"
+            if ((code < 32)); then
+                printf -v char '\\u%04x' "$code"
+            fi
+            out+="$char"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+json_string_or_null() {
+    if [[ -n $1 ]]; then
+        printf '"%s"' "$(json_escape "$1")"
+    else
+        printf 'null'
+    fi
+}
+
+# Quote a string for a POSIX shell, so a printed command can be pasted.
+shell_quote() {
+    printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
 SELF_PATH="${0%/*}"
@@ -678,11 +754,15 @@ behaves like a native executable.
       short form (registry with port, digest).
 
       Example: demmsoo add python --image python:3.11-alpine
+
+Options:
+  --dry-run, -n  Show what would be installed without changing anything.
+  --json         Print the plan as a JSON document (implies --dry-run).
 EOF
         ;;
     list)
         cat <<'EOF'
-Usage: demmsoo list [--all]
+Usage: demmsoo list [--all] [--json]
 
 Show the tools whose shims are installed in ~/.local/bin, with their
 image and commands.
@@ -690,16 +770,22 @@ image and commands.
 Options:
   --all    Show every registered tool, including the ones that are not
            installed yet.
+  --json   Print a stable JSON document instead of the text table.
 
 Example: demmsoo list --all
 EOF
         ;;
     search)
         cat <<'EOF'
-Usage: demmsoo search TERM
+Usage: demmsoo search [--json] [--plain] [--limit N] TERM
 
 Search Docker Hub for images. Official images come first, then the most
 popular ones.
+
+Options:
+  --json       Print a stable JSON document instead of the text table.
+  --plain      Print one tab-separated line per result, without the table.
+  --limit N    Show at most N results.
 
 Example: demmsoo search php
 EOF
@@ -716,6 +802,13 @@ Run options:
   --entrypoint EXECUTABLE       Docker --entrypoint override.
   --env KEY=VALUE, -e KEY=VALUE Environment variable, repeatable.
   --mount HOST:CONTAINER[:ro]   Extra volume, repeatable.
+  --network MODE                Docker --network mode (e.g. none, host).
+  --pull POLICY                 Docker --pull policy (always, missing, never).
+  --user USER[:GROUP]           Run as this user instead of the host UID/GID.
+  --workdir PATH                Working directory inside the container.
+  --read-only                   Mount the container root filesystem read-only.
+  --dry-run, -n                 Print the docker command instead of running it.
+  --json                        Print the docker command as a JSON document.
 
 Example: demmsoo run --image alpine:3.20 -- sh -c 'cat /etc/os-release'
 EOF
@@ -733,27 +826,38 @@ clean up a tool that was installed only to try it.
 Options:
   --all          Remove every registered tool.
   --dry-run, -n  Only show what would be removed.
+  --json         Print the plan as a JSON document (implies --dry-run).
 
 Example: demmsoo remove php --dry-run
 EOF
         ;;
     config)
         cat <<'EOF'
-Usage: demmsoo config [COMMAND]
+Usage: demmsoo config [--json] [COMMAND]
 
 Show where the configuration is loaded from and how a command is
 resolved: the global config, the project manifest (.demmsoo.ini), the
 project config (.demmsoo.sh), the lockfile (.demmsoo.lock) and the trust
 state.
+
+Options:
+  --json   Print a stable JSON document instead of the text output.
 EOF
         ;;
     allow)
         cat <<'EOF'
-Usage: demmsoo allow [DIR]
+Usage: demmsoo allow [--yes|-y] [DIR]
 
 Approve the project config (.demmsoo.sh) of a directory (default: the
 current project). The approval is bound to the content of the file: any
 later edit requires a new approval.
+
+Options:
+  --yes, -y  Approve without asking for confirmation. Required when stdin
+             is not a terminal (scripts, CI, AI agents).
+
+Without --yes, demmsoo allow asks for confirmation on the terminal and
+fails if stdin is not a terminal.
 EOF
         ;;
     deny)
@@ -767,11 +871,60 @@ EOF
         ;;
     lock)
         cat <<'EOF'
-Usage: demmsoo lock [TOOL...]
+Usage: demmsoo lock [--check] [--json] [TOOL...]
 
 Write a .demmsoo.lock file that pins the image of each tool (using the
 local image ID when available). The lockfile wins over the image settings
 of .demmsoo.ini and .demmsoo.sh.
+
+Options:
+  --check  Do not write: exit 1 when the lockfile is missing or differs.
+  --json   Print a JSON document (demmsoo.lock.v1).
+EOF
+        ;;
+    doctor)
+        cat <<'EOF'
+Usage: demmsoo doctor [--json]
+
+Check the environment: Bash version, Docker and its daemon, ~/.local/bin
+in PATH, the installed dispatcher and registry, the cache directory and
+the trust state of the project config. Exits non-zero when a check fails.
+
+Options:
+  --json   Print a stable JSON document instead of the text report.
+EOF
+        ;;
+    skill)
+        cat <<'EOF'
+Usage: demmsoo skill install [--user] [--dir PATH]
+       demmsoo skill status [--user] [--dir PATH] [--json]
+       demmsoo skill remove [--user] [--dir PATH]
+
+Install, check or remove the Demmsoo agent skill (SKILL.md) for an AI
+agent. The skill is embedded in the installed demmsoo, so no network is
+needed.
+
+Actions:
+  install  Copy the skill to the target directory.
+  status   Report whether the skill is installed and up to date.
+  remove   Delete the installed skill (refuses if it was modified).
+
+Options:
+  --user      Use ~/.agents/skills instead of the project directory.
+  --dir PATH  Use PATH as the skills directory (the skill goes in
+              PATH/demmsoo/SKILL.md).
+  --json      With status: print a stable JSON document.
+
+Default target: .agents/skills/demmsoo/SKILL.md in the current directory.
+EOF
+        ;;
+    completion)
+        cat <<'EOF'
+Usage: demmsoo completion bash|zsh
+
+Print a shell completion script for demmsoo.
+
+Example: demmsoo completion bash > ~/.local/share/bash-completion/completions/demmsoo
 EOF
         ;;
     esac
@@ -779,55 +932,452 @@ EOF
     exit 0
 }
 
-handle_demmsoo_config() {
-    local requested="${1:-}"
+handle_demmsoo_doctor() {
+    local json=false argument
+    local -a names=() statuses=() details=()
+    local bash_version="${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+    local docker_path='' cache_root cache_parent
+    local failed=false docker_failed=false index first=true
 
-    if [[ $requested == -h || $requested == --help ]]; then
-        subcommand_usage config
+    for argument in "$@"; do
+        case "$argument" in
+        --json) json=true ;;
+        -h | --help) subcommand_usage doctor ;;
+        *) usage_error "unknown demmsoo doctor option: $argument" ;;
+        esac
+    done
+
+    if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
+        names+=('bash')
+        statuses+=('ok')
+        details+=("$bash_version")
+    else
+        names+=('bash')
+        statuses+=('fail')
+        details+=("$bash_version (4.3 or newer required)")
+        failed=true
+    fi
+
+    if command -v docker >/dev/null 2>&1; then
+        docker_path="$(command -v docker)"
+        names+=('docker')
+        statuses+=('ok')
+        details+=("$docker_path")
+        if docker info >/dev/null 2>&1; then
+            names+=('docker-daemon')
+            statuses+=('ok')
+            details+=('daemon reachable')
+        else
+            names+=('docker-daemon')
+            statuses+=('fail')
+            details+=('daemon not reachable (is Docker running?)')
+            failed=true
+            docker_failed=true
+        fi
+    else
+        names+=('docker')
+        statuses+=('fail')
+        details+=('docker not found in PATH')
+        names+=('docker-daemon')
+        statuses+=('fail')
+        details+=('docker not found')
+        failed=true
+        docker_failed=true
+    fi
+
+    if [[ ":$PATH:" == *":$HOME/.local/bin:"* ]]; then
+        names+=('path')
+        statuses+=('ok')
+        details+=("$HOME/.local/bin is in PATH")
+    else
+        names+=('path')
+        statuses+=('fail')
+        details+=("$HOME/.local/bin is not in PATH")
+        failed=true
+    fi
+
+    if [[ -x $HOME/.local/bin/.demmsoo-dispatcher ]]; then
+        names+=('dispatcher')
+        statuses+=('ok')
+        details+=("$HOME/.local/bin/.demmsoo-dispatcher")
+    else
+        names+=('dispatcher')
+        statuses+=('fail')
+        details+=('dispatcher not installed in ~/.local/bin')
+        failed=true
+    fi
+
+    if [[ -f $registry_path ]]; then
+        names+=('registry')
+        statuses+=('ok')
+        details+=("$registry_path")
+    else
+        names+=('registry')
+        statuses+=('fail')
+        details+=('tool registry not found')
+        failed=true
+    fi
+
+    cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/demmsoo"
+    cache_parent="$(dirname "$cache_root")"
+    if [[ -d $cache_root ]]; then
+        if [[ -w $cache_root ]]; then
+            names+=('cache')
+            statuses+=('ok')
+            details+=("$cache_root is writable")
+        else
+            names+=('cache')
+            statuses+=('fail')
+            details+=("$cache_root is not writable")
+            failed=true
+        fi
+    elif [[ -w $cache_parent ]]; then
+        names+=('cache')
+        statuses+=('ok')
+        details+=("$cache_root will be created")
+    else
+        names+=('cache')
+        statuses+=('fail')
+        details+=("$cache_parent is not writable")
+        failed=true
+    fi
+
+    if [[ -n $PROJECT_CONFIG ]]; then
+        if [[ $PROJECT_TRUSTED == true ]]; then
+            names+=('project-config')
+            statuses+=('ok')
+            details+=("$PROJECT_CONFIG is trusted")
+        else
+            names+=('project-config')
+            statuses+=('warn')
+            details+=("$PROJECT_CONFIG is not trusted (run demmsoo allow)")
+        fi
+    else
+        names+=('project-config')
+        statuses+=('ok')
+        details+=('no project config found')
+    fi
+
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.doctor.v1","ok":%s,"checks":[' "$([[ $failed == true ]] && printf false || printf true)"
+        for index in "${!names[@]}"; do
+            if [[ $first != true ]]; then
+                printf ','
+            fi
+            first=false
+            printf '{"name":"%s","status":"%s","detail":"%s"}' \
+                "$(json_escape "${names[index]}")" "${statuses[index]}" "$(json_escape "${details[index]}")"
+        done
+        printf ']}\n'
+    else
+        for index in "${!names[@]}"; do
+            printf '%-4s %-16s %s\n' "${statuses[index]}" "${names[index]}" "${details[index]}"
+        done
+    fi
+
+    if [[ $docker_failed == true ]]; then
+        return 4
+    fi
+    if [[ $failed == true ]]; then
+        return 1
+    fi
+    return 0
+}
+
+handle_demmsoo_skill() {
+    local -a arguments=("$@")
+    local action='' skills_root='' user=false json=false argument index
+    local source target target_dir installed current
+
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        case "$argument" in
+        install | status | remove)
+            if [[ -n $action ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            action="$argument"
+            ;;
+        --user) user=true ;;
+        --dir)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--dir requires a value.'
+            skills_root="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --dir=*)
+            skills_root="${argument#*=}"
+            ;;
+        --json) json=true ;;
+        -h | --help) subcommand_usage skill ;;
+        -*) usage_error "unknown demmsoo skill option: $argument" ;;
+        *) usage_error "unexpected argument: $argument" ;;
+        esac
+    done
+
+    if [[ -z $action ]]; then
+        usage_error 'demmsoo skill requires an action: install, status or remove.'
+    fi
+    if [[ -n $skills_root && $user == true ]]; then
+        usage_error 'use either --user or --dir, not both.'
+    fi
+
+    if [[ -n $skills_root ]]; then
+        skills_root="${skills_root%/}"
+    elif [[ $user == true ]]; then
+        skills_root="$HOME/.agents/skills"
+    else
+        skills_root="$PWD/.agents/skills"
+    fi
+    target_dir="$skills_root/demmsoo"
+    target="$target_dir/SKILL.md"
+    source="$SELF_PATH/.demmsoo-skill.md"
+
+    if [[ ! -f $source ]]; then
+        error "embedded skill not found: $source. Run build.sh to install or repair the environment."
+    fi
+
+    case "$action" in
+    install)
+        mkdir -p "$target_dir"
+        if [[ -f $target ]] && cmp -s "$source" "$target"; then
+            info "skill already up to date: $target"
+            return 0
+        fi
+        cp "$source" "$target"
+        info "skill installed: $target"
+        ;;
+    status)
+        installed=false
+        current=false
+        if [[ -f $target ]]; then
+            installed=true
+            if cmp -s "$source" "$target"; then
+                current=true
+            fi
+        fi
+        if [[ $json == true ]]; then
+            printf '{"schema":"demmsoo.skill.v1","path":"%s","installed":%s,"current":%s}\n' \
+                "$(json_escape "$target")" "$installed" "$current"
+        elif [[ $installed != true ]]; then
+            info "skill not installed: $target"
+        elif [[ $current == true ]]; then
+            info "skill installed and up to date: $target"
+        else
+            info "skill installed but outdated: $target"
+        fi
+        if [[ $installed == true && $current == true ]]; then
+            return 0
+        fi
+        return 1
+        ;;
+    remove)
+        if [[ ! -f $target ]]; then
+            info "skill not installed: $target"
+            return 0
+        fi
+        if ! cmp -s "$source" "$target"; then
+            error "refusing to remove a modified skill: $target"
+        fi
+        rm -f "$target"
+        rmdir "$target_dir" 2>/dev/null || true
+        info "skill removed: $target"
+        ;;
+    esac
+}
+
+handle_demmsoo_completion() {
+    local shell_name='' argument
+
+    for argument in "$@"; do
+        case "$argument" in
+        -h | --help) subcommand_usage completion ;;
+        -*) usage_error "unknown demmsoo completion option: $argument" ;;
+        *)
+            if [[ -n $shell_name ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            shell_name="$argument"
+            ;;
+        esac
+    done
+
+    case "$shell_name" in
+    bash)
+        cat <<'EOF'
+# bash completion for demmsoo
+_demmsoo_complete() {
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+    local subcommands="add allow completion config deny doctor help list lock remove run search skill"
+    if ((COMP_CWORD == 1)); then
+        COMPREPLY=($(compgen -W "$subcommands --version --help --quiet" -- "$cur"))
+        return 0
+    fi
+    case "${COMP_WORDS[1]}" in
+    add | remove | lock)
+        COMPREPLY=($(compgen -W "$(demmsoo list --all --json 2>/dev/null | grep -o '"name":"[^"]*"' | cut -d'"' -f4)" -- "$cur"))
+        ;;
+    help)
+        COMPREPLY=($(compgen -W "$subcommands" -- "$cur"))
+        ;;
+    completion)
+        COMPREPLY=($(compgen -W "bash zsh" -- "$cur"))
+        ;;
+    esac
+}
+complete -F _demmsoo_complete demmsoo
+EOF
+        ;;
+    zsh)
+        cat <<'EOF'
+#compdef demmsoo
+_demmsoo() {
+    local -a subcommands
+    subcommands=(
+        'add:Install the commands of one or more tools as permanent shims'
+        'allow:Approve the project config (.demmsoo.sh) of a directory'
+        'completion:Print a shell completion script'
+        'config:Show where the configuration is loaded from'
+        'deny:Revoke the approval for a project directory'
+        'doctor:Check the environment and report problems'
+        'help:Show this help, or the help of one subcommand'
+        'list:Show the installed tools'
+        'lock:Write a .demmsoo.lock file pinning the image of each tool'
+        'remove:Remove the commands, images and cache of tools'
+        'run:Run a one-off command in an arbitrary image'
+        'search:Search Docker Hub for images'
+        'skill:Install, check or remove the Demmsoo agent skill'
+    )
+    _arguments '1: :->subcommand' '*:: :->args'
+    case $state in
+    subcommand) _describe 'subcommand' subcommands ;;
+    args)
+        case $words[1] in
+        completion) _values 'shell' bash zsh ;;
+        help) _describe 'subcommand' subcommands ;;
+        esac
+        ;;
+    esac
+}
+_demmsoo "$@"
+EOF
+        ;;
+    '')
+        usage_error 'demmsoo completion requires a shell: bash or zsh.'
+        ;;
+    *)
+        usage_error "unsupported shell: $shell_name. Supported: bash, zsh."
+        ;;
+    esac
+}
+
+handle_demmsoo_config() {
+    local requested='' json=false argument
+    local global_present=false manifest_path='' project_path='' project_trusted=false lockfile_path=''
+    local resolved_image='' derived_image='' resolved_command='' has_command=false
+    local -a custom_run=()
+
+    for argument in "$@"; do
+        case "$argument" in
+        --json) json=true ;;
+        -h | --help) subcommand_usage config ;;
+        -*) usage_error "unknown demmsoo config option: $argument" ;;
+        *)
+            if [[ -n $requested ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            requested="$argument"
+            ;;
+        esac
+    done
+
+    if [[ -f $DEMMSOO_GLOBAL_CONFIG ]]; then
+        global_present=true
+    fi
+    manifest_path="$PROJECT_MANIFEST"
+    project_path="$PROJECT_CONFIG"
+    if [[ $PROJECT_TRUSTED == true ]]; then
+        project_trusted=true
+    fi
+    lockfile_path="$PROJECT_LOCKFILE"
+
+    if [[ -n $requested ]]; then
+        resolve_tool_name "$requested" config
+        resolved_image="$TOOL_IMAGE"
+        if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
+            derived_image="$(derived_image_name "$TOOL_NAME" "$TOOL_IMAGE" "${TOOL_RUN[@]}")"
+            custom_run=("${TOOL_RUN[@]}")
+        fi
+        if [[ -n $TOOL_CONTAINER_COMMAND ]]; then
+            resolved_command="$TOOL_CONTAINER_COMMAND"
+            has_command=true
+        fi
+    fi
+
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.config.v1","global_config":{"path":"%s","present":%s},"manifest":{"path":%s,"searched_from":"%s"},"project_config":{"path":%s,"trusted":%s,"searched_from":"%s"},"lockfile":{"path":%s},"command":' \
+            "$(json_escape "$DEMMSOO_GLOBAL_CONFIG")" "$global_present" \
+            "$(json_string_or_null "$manifest_path")" "$(json_escape "$PWD")" \
+            "$(json_string_or_null "$project_path")" "$project_trusted" "$(json_escape "$PWD")" \
+            "$(json_string_or_null "$lockfile_path")"
+        if [[ -n $requested ]]; then
+            printf '{"name":"%s","resolved_image":"%s","derived_image":%s,"custom_run":[' \
+                "$(json_escape "$requested")" "$(json_escape "$resolved_image")" "$(json_string_or_null "$derived_image")"
+            local index
+            for ((index = 0; index < ${#custom_run[@]}; index++)); do
+                if ((index > 0)); then
+                    printf ','
+                fi
+                printf '"%s"' "$(json_escape "${custom_run[index]}")"
+            done
+            printf '],"resolved_command":%s}' "$(json_string_or_null "$resolved_command")"
+        else
+            printf 'null'
+        fi
+        printf '}\n'
+        return 0
     fi
 
     printf 'global config:    %s' "$DEMMSOO_GLOBAL_CONFIG"
-    if [[ -f $DEMMSOO_GLOBAL_CONFIG ]]; then
+    if [[ $global_present == true ]]; then
         printf ' (present)\n'
     else
         printf ' (not present)\n'
     fi
 
-    if [[ -n $PROJECT_MANIFEST ]]; then
-        printf 'manifest:         %s\n' "$PROJECT_MANIFEST"
+    if [[ -n $manifest_path ]]; then
+        printf 'manifest:         %s\n' "$manifest_path"
     else
         printf 'manifest:         none (searched from %s upward)\n' "$PWD"
     fi
 
-    if [[ -z $PROJECT_CONFIG ]]; then
+    if [[ -z $project_path ]]; then
         printf 'project config:   none (searched from %s upward)\n' "$PWD"
     else
-        printf 'project config:   %s' "$PROJECT_CONFIG"
-        if [[ $PROJECT_TRUSTED == true ]]; then
+        printf 'project config:   %s' "$project_path"
+        if [[ $project_trusted == true ]]; then
             printf ' (trusted)\n'
         else
             printf ' (not trusted; run "demmsoo allow")\n'
         fi
     fi
 
-    if [[ -n $PROJECT_LOCKFILE ]]; then
-        printf 'lockfile:         %s\n' "$PROJECT_LOCKFILE"
+    if [[ -n $lockfile_path ]]; then
+        printf 'lockfile:         %s\n' "$lockfile_path"
     else
         printf 'lockfile:         none\n'
     fi
 
     if [[ -n $requested ]]; then
-        resolve_tool_name "$requested"
-        printf 'resolved image:   %s\n' "$TOOL_IMAGE"
-        if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
+        printf 'resolved image:   %s\n' "$resolved_image"
+        if [[ ${#custom_run[@]} -gt 0 ]]; then
             local run_line
-            printf 'derived image:    %s\n' "$(derived_image_name "$TOOL_NAME" "$TOOL_IMAGE" "${TOOL_RUN[@]}")"
-            for run_line in "${TOOL_RUN[@]}"; do
+            printf 'derived image:    %s\n' "$derived_image"
+            for run_line in "${custom_run[@]}"; do
                 printf 'custom run:       %s\n' "$run_line"
             done
         fi
-        if [[ -n $TOOL_CONTAINER_COMMAND ]]; then
-            printf 'resolved command: %s\n' "$TOOL_CONTAINER_COMMAND"
+        if [[ $has_command == true ]]; then
+            printf 'resolved command: %s\n' "$resolved_command"
         else
             printf 'resolved command: (verbatim command args)\n'
         fi
@@ -835,11 +1385,27 @@ handle_demmsoo_config() {
 }
 
 handle_demmsoo_allow() {
-    local dir="${1:-}" candidate
+    local dir='' candidate assume_yes=false argument
 
-    if [[ $dir == -h || $dir == --help ]]; then
-        subcommand_usage allow
-    fi
+    for argument in "$@"; do
+        case "$argument" in
+        -h | --help)
+            subcommand_usage allow
+            ;;
+        --yes | -y)
+            assume_yes=true
+            ;;
+        -*)
+            usage_error "unknown demmsoo allow option: $argument"
+            ;;
+        *)
+            if [[ -n $dir ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            dir="$argument"
+            ;;
+        esac
+    done
 
     if [[ -z $dir ]]; then
         if [[ -n $PROJECT_CONFIG ]]; then
@@ -849,22 +1415,27 @@ handle_demmsoo_allow() {
         fi
     fi
     if [[ ! -d $dir ]]; then
-        error "not a directory: $dir"
+        usage_error "not a directory: $dir"
     fi
     candidate="$dir/.demmsoo.sh"
     if [[ ! -f $candidate ]]; then
         error "no project config found in: $dir"
     fi
 
-    printf 'Allow demmsoo config %s (digest %s)? [y/N] ' "$candidate" "$(demmsoo_digest "$candidate" | cut -c1-12)"
-    local reply=''
-    read -r reply || reply=''
-    if [[ $reply != y && $reply != Y ]]; then
-        error 'not confirmed; the config remains untrusted.'
+    if [[ $assume_yes != true ]]; then
+        if [[ ! -t 0 ]]; then
+            approval_error 'demmsoo allow requires a terminal for confirmation; pass --yes to approve non-interactively.'
+        fi
+        printf 'Allow demmsoo config %s (digest %s)? [y/N] ' "$candidate" "$(demmsoo_digest "$candidate" | cut -c1-12)"
+        local reply=''
+        read -r reply || reply=''
+        if [[ $reply != y && $reply != Y ]]; then
+            approval_error 'not confirmed; the config remains untrusted.'
+        fi
     fi
 
     demmsoo_trust_record "$dir" "$candidate"
-    printf 'demmsoo: config trusted for %s\n' "$dir"
+    info "config trusted for $dir"
 }
 
 handle_demmsoo_deny() {
@@ -883,23 +1454,29 @@ handle_demmsoo_deny() {
     fi
     store="$(demmsoo_trust_store_file "$dir")"
     if [[ ! -f $store ]]; then
-        printf 'demmsoo: no trust record for %s\n' "$dir"
+        info "no trust record for $dir"
         return 0
     fi
     rm -f "$store"
-    printf 'demmsoo: trust removed for %s\n' "$dir"
+    info "trust removed for $dir"
 }
 
 handle_demmsoo_lock() {
-    local -a requested=("$@")
+    local -a arguments=("$@")
+    local -a requested=()
     local -a tools=()
     local -a available=()
     local tool_name tool_command image_id lock_path lock_dir
+    local argument check=false json=false changed=false temporary_file index
 
-    for tool_name in "${requested[@]}"; do
-        if [[ $tool_name == -h || $tool_name == --help ]]; then
-            subcommand_usage lock
-        fi
+    for argument in "${arguments[@]}"; do
+        case "$argument" in
+        --check) check=true ;;
+        --json) json=true ;;
+        -h | --help) subcommand_usage lock ;;
+        -*) usage_error "unknown demmsoo lock option: $argument" ;;
+        *) requested+=("$argument") ;;
+        esac
     done
 
     for tool_name in $(demmsoo_all_tools); do
@@ -913,12 +1490,12 @@ handle_demmsoo_lock() {
 
     for tool_name in "${requested[@]}"; do
         if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
-            error "unknown tool: $tool_name. Available tools: ${available[*]}."
+            usage_error "unknown tool: $tool_name. Available tools: ${available[*]}."
         fi
     done
 
     if [[ ${#tools[@]} -eq 0 ]]; then
-        error 'demmsoo lock: no matching tools.'
+        usage_error 'demmsoo lock: no matching tools.'
     fi
 
     if [[ -n $PROJECT_CONFIG ]]; then
@@ -928,6 +1505,7 @@ handle_demmsoo_lock() {
     fi
     lock_path="$lock_dir/.demmsoo.lock"
 
+    temporary_file="$(mktemp "${lock_path}.XXXXXX")"
     {
         printf '# demmsoo lockfile. Generated by "demmsoo lock"; do not edit by hand.\n'
         printf '# Pins the image per command. The lockfile wins over .demmsoo.ini and .demmsoo.sh.\n\n'
@@ -946,9 +1524,49 @@ handle_demmsoo_lock() {
                 printf '\n'
             done
         done
-    } >"$lock_path"
+    } >"$temporary_file"
 
-    printf 'demmsoo: lockfile written: %s\n' "$lock_path"
+    if [[ $check == true ]]; then
+        if [[ -f $lock_path ]] && cmp -s "$temporary_file" "$lock_path"; then
+            changed=false
+        else
+            changed=true
+        fi
+        rm -f "$temporary_file"
+        if [[ $json == true ]]; then
+            printf '{"schema":"demmsoo.lock.v1","path":"%s","tools":[' "$(json_escape "$lock_path")"
+            for ((index = 0; index < ${#tools[@]}; index++)); do
+                if ((index > 0)); then
+                    printf ','
+                fi
+                printf '"%s"' "$(json_escape "${tools[index]}")"
+            done
+            printf '],"up_to_date":%s}\n' "$([[ $changed == true ]] && printf false || printf true)"
+        elif [[ $changed == true ]]; then
+            printf 'demmsoo: lockfile is out of date: %s\n' "$lock_path" >&2
+        else
+            info "lockfile is up to date: $lock_path"
+        fi
+        if [[ $changed == true ]]; then
+            exit 1
+        fi
+        exit 0
+    fi
+
+    mv -f "$temporary_file" "$lock_path"
+
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.lock.v1","path":"%s","tools":[' "$(json_escape "$lock_path")"
+        for ((index = 0; index < ${#tools[@]}; index++)); do
+            if ((index > 0)); then
+                printf ','
+            fi
+            printf '"%s"' "$(json_escape "${tools[index]}")"
+        done
+        printf '],"up_to_date":true}\n'
+    else
+        info "lockfile written: $lock_path"
+    fi
 }
 
 load_demmsoo_config
@@ -976,6 +1594,14 @@ Subcommands:
   allow    Approve the project config (.demmsoo.sh) of a directory.
   deny     Revoke the approval for a project directory.
   lock     Write a .demmsoo.lock file pinning the image of each tool.
+  doctor   Check the environment and report problems.
+  skill    Install, check or remove the Demmsoo agent skill.
+  completion  Print a shell completion script (bash or zsh).
+  help     Show this help, or the help of one subcommand.
+
+Options:
+  --version  Show the demmsoo version.
+  --quiet    Suppress informational messages (errors and warnings stay).
 
 Wrapper options (accepted only immediately after the tool command name;
 as soon as a command argument is found, the rest is passed untouched):
@@ -1017,7 +1643,7 @@ while (($# > 0)); do
         wrapper_options+=(--demmsoo-root)
         ;;
     --demmsoo-port | --lep)
-        [[ $# -ge 2 ]] || error '--demmsoo-port requires a value.'
+        [[ $# -ge 2 ]] || usage_error '--demmsoo-port requires a value.'
         wrapper_options+=(--demmsoo-port "$2")
         publish_requested=true
         shift
@@ -1040,7 +1666,7 @@ while (($# > 0)); do
 done
 
 resolve_tool_name() {
-    local name="$1" tool_function matched=false
+    local name="$1" context="${2:-shim}" tool_function matched=false
 
     TOOL_NAME=''
     TOOL_IMAGE=''
@@ -1068,7 +1694,14 @@ resolve_tool_name() {
     done
 
     if [[ $matched != true ]]; then
-        error "unsupported shim command: $name"
+        if [[ $context == config ]]; then
+            local -a available=()
+            for tool_function in $(demmsoo_all_tools); do
+                available+=("$tool_function")
+            done
+            usage_error "unknown tool: $name. Available tools: ${available[*]}."
+        fi
+        usage_error "unsupported shim command: $name"
     fi
 
     local index
@@ -1151,30 +1784,91 @@ tool_is_installed() {
 }
 
 handle_demmsoo_list() {
-    local tool_name marker show_all=false argument
+    local tool_name marker show_all=false json=false argument
+    local installed project custom first=true command first_command
+    local -a names=() images=() commands_text=() markers=()
+    local name_width=0 image_width=0 index
 
     for argument in "$@"; do
         case "$argument" in
         --all) show_all=true ;;
+        --json) json=true ;;
         -h | --help) subcommand_usage list ;;
-        *) error "unknown demmsoo list option: $argument" ;;
+        *) usage_error "unknown demmsoo list option: $argument" ;;
         esac
     done
+
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.list.v1","tools":['
+    fi
 
     for tool_name in $(demmsoo_all_tools); do
         TOOL_RUN=()
         marker=''
+        project=false
+        custom=false
         if [[ " ${DEMMSOO_EXTRA_TOOLS[*]} " == *" $tool_name "* ]]; then
             marker=' (project)'
+            project=true
         fi
         "demmsoo_tool_${tool_name}"
         if [[ ${#TOOL_RUN[@]} -gt 0 ]]; then
             marker="$marker (custom)"
+            custom=true
         fi
-        if [[ $show_all != true ]] && ! tool_is_installed; then
+        installed=false
+        if tool_is_installed; then
+            installed=true
+        fi
+        if [[ $show_all != true && $installed != true ]]; then
             continue
         fi
-        printf '%-10s %-28s %s%s\n' "$TOOL_NAME" "$TOOL_IMAGE" "commands: ${TOOL_COMMANDS[*]}" "$marker"
+        if [[ $json == true ]]; then
+            if [[ $first != true ]]; then
+                printf ','
+            fi
+            first=false
+            printf '{"name":"%s","image":"%s","commands":[' "$(json_escape "$TOOL_NAME")" "$(json_escape "$TOOL_IMAGE")"
+            first_command=true
+            for command in "${TOOL_COMMANDS[@]}"; do
+                if [[ $first_command != true ]]; then
+                    printf ','
+                fi
+                first_command=false
+                printf '"%s"' "$(json_escape "$command")"
+            done
+            printf '],"installed":%s,"project":%s,"custom":%s}' "$installed" "$project" "$custom"
+        else
+            names+=("$TOOL_NAME")
+            images+=("$TOOL_IMAGE")
+            commands_text+=("commands: ${TOOL_COMMANDS[*]}")
+            markers+=("$marker")
+            if ((${#TOOL_NAME} > name_width)); then
+                name_width=${#TOOL_NAME}
+            fi
+            if ((${#TOOL_IMAGE} > image_width)); then
+                image_width=${#TOOL_IMAGE}
+            fi
+        fi
+    done
+
+    if [[ $json == true ]]; then
+        printf ']}\n'
+        return 0
+    fi
+
+    if [[ ${#names[@]} -eq 0 ]]; then
+        if [[ $DEMMSOO_QUIET != true ]]; then
+            printf 'demmsoo: no tools installed. Install one with "demmsoo add TOOL".\n' >&2
+        fi
+        return 0
+    fi
+
+    for ((index = 0; index < ${#names[@]}; index++)); do
+        printf '%-*s %-*s %s%s\n' \
+            "$name_width" "${names[index]}" \
+            "$image_width" "${images[index]}" \
+            "${commands_text[index]}" "${markers[index]}"
     done
 }
 
@@ -1197,6 +1891,7 @@ derived_image_name() {
 # Dockerfile is minimal: FROM <base> plus one RUN per instruction.
 ensure_tool_image() {
     [[ ${#tool_run[@]} -gt 0 ]] || return 0
+    require_docker
 
     local derived run_line temporary_context
     derived="$(derived_image_name "$TOOL_NAME" "$image" "${tool_run[@]}")"
@@ -1406,35 +2101,67 @@ fold_url() {
 # Search Docker Hub and print the results sorted by official status and star
 # count. Uses the `docker search` command (docker is already a requirement).
 handle_demmsoo_search() {
-    local term="${1:-}"
-    local official stars name description url
-    local -a names=() star_counts=() descriptions=() urls=()
+    local term='' json=false plain=false limit='' argument
+    local official stars name description url raw_name is_official
+    local -a names=() raw_names=() officials=() star_counts=() descriptions=() urls=()
     local -a description_lines=() url_lines=()
     local name_width=4 stars_width=5 url_width=3 description_width
     local terminal_width max_name_width available_width table_width index line row_count
+    local -a arguments=("$@")
 
-    if [[ $term == -h || $term == --help ]]; then
-        subcommand_usage search
-    fi
+    for ((index = 0; index < ${#arguments[@]}; index++)); do
+        argument="${arguments[index]}"
+        case "$argument" in
+        --json) json=true ;;
+        --plain) plain=true ;;
+        --limit)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--limit requires a value.'
+            limit="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --limit=*)
+            limit="${argument#*=}"
+            ;;
+        -h | --help) subcommand_usage search ;;
+        -*) usage_error "unknown demmsoo search option: $argument" ;;
+        *)
+            if [[ -n $term ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            term="$argument"
+            ;;
+        esac
+    done
 
     if [[ -z $term ]]; then
-        error 'demmsoo search requires a search term.'
+        usage_error 'demmsoo search requires a search term.'
     fi
+
+    if [[ -n $limit && ! $limit =~ ^[1-9][0-9]*$ ]]; then
+        usage_error "Invalid limit: $limit. Use a positive integer."
+    fi
+
+    require_docker
 
     # The `|` separator (not a tab) is required: IsOfficial is empty for
     # non-official images, and bash `read` strips leading IFS whitespace,
     # which would shift all the fields.
     while IFS='|' read -r official stars name description; do
+        raw_name="$name"
         # Official images live at hub.docker.com/_/<name>; community
         # images at hub.docker.com/r/<namespace>/<name>. The scheme is
         # dropped from the display so the URL fits in its column.
         if [[ -n $official || $name != */* ]]; then
             url="hub.docker.com/_/${name##*/}"
             name="$name${official:+ [official]}"
+            is_official=true
         else
             url="hub.docker.com/r/$name"
+            is_official=false
         fi
         names+=("$name")
+        raw_names+=("$raw_name")
+        officials+=("$is_official")
         star_counts+=("$stars")
         descriptions+=("$description")
         urls+=("$url")
@@ -1442,8 +2169,40 @@ handle_demmsoo_search() {
         --format '{{.IsOfficial}}|{{.StarCount}}|{{.Name}}|{{.Description}}' \
         "$term" | sort -t'|' -k1,1r -k2,2nr)
 
+    if [[ -n $limit && ${#names[@]} -gt $limit ]]; then
+        names=("${names[@]:0:limit}")
+        raw_names=("${raw_names[@]:0:limit}")
+        officials=("${officials[@]:0:limit}")
+        star_counts=("${star_counts[@]:0:limit}")
+        descriptions=("${descriptions[@]:0:limit}")
+        urls=("${urls[@]:0:limit}")
+    fi
+
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.search.v1","term":"%s","results":[' "$(json_escape "$term")"
+        for index in "${!names[@]}"; do
+            if ((index > 0)); then
+                printf ','
+            fi
+            printf '{"name":"%s","official":%s,"stars":%s,"description":"%s","url":"%s"}' \
+                "$(json_escape "${raw_names[index]}")" "${officials[index]}" "${star_counts[index]:-0}" \
+                "$(json_escape "${descriptions[index]}")" "$(json_escape "${urls[index]}")"
+        done
+        printf ']}\n'
+        return 0
+    fi
+
     if [[ ${#names[@]} -eq 0 ]]; then
         printf 'No results for "%s".\n' "$term"
+        return 0
+    fi
+
+    if [[ $plain == true ]]; then
+        for index in "${!names[@]}"; do
+            printf '%s\t%s\t%s\t%s\n' \
+                "${raw_names[index]}" "${star_counts[index]:-0}" \
+                "${officials[index]}" "${descriptions[index]}"
+        done
         return 0
     fi
 
@@ -1566,7 +2325,7 @@ command_name_from_image() {
 custom_image_split() {
     local argument="$1" name tag
     if [[ $argument == *@* ]]; then
-        error "demmsoo add: digests are not supported in the short form: $argument. Use: demmsoo add NAME --image IMAGE."
+        usage_error "demmsoo add: digests are not supported in the short form: $argument. Use: demmsoo add NAME --image IMAGE."
     fi
     name="${argument%%:*}"
     tag="${argument#*:}"
@@ -1574,12 +2333,12 @@ custom_image_split() {
     if [[ $name == "$argument" ]]; then
         # No tag: creating a tool pointing at an unpinned image would be a
         # silent surprise, so the short form requires a tag.
-        error "demmsoo add: $name is not in the registry. Give an image with a tag: demmsoo add ${name}:IMAGE_TAG."
+        usage_error "demmsoo add: $name is not in the registry. Give an image with a tag: demmsoo add ${name}:IMAGE_TAG."
     fi
     if [[ ! $name =~ ^[a-z][a-z0-9_-]*$ ]]; then
-        error "demmsoo add: '$name' is not a valid command name (from $argument)."
+        usage_error "demmsoo add: '$name' is not a valid command name (from $argument)."
     fi
-    [[ $tag == *:* ]] && error "demmsoo add: ambiguous image reference: $argument. Use: demmsoo add ${name} --image '$argument'."
+    [[ $tag == *:* ]] && usage_error "demmsoo add: ambiguous image reference: $argument. Use: demmsoo add ${name} --image '$argument'."
     IMAGE_NAME="$name"
     IMAGE_REF="$argument"
 }
@@ -1589,8 +2348,9 @@ handle_demmsoo_add() {
     local -a requested=()
     local -a available=()
     local -a pin_names=() pin_images=()
+    local -a actions=()
     local argument tool_name tool_command destination shim_content temporary_file
-    local index name image_ref
+    local index name image_ref dry_run=false json=false
 
     # Pre-parse: only --image is an option; everything else is a tool name,
     # either plain (registry/project tools) or NAME:TAG (custom form).
@@ -1600,10 +2360,17 @@ handle_demmsoo_add() {
         -h | --help)
             subcommand_usage add
             ;;
+        --dry-run | -n)
+            dry_run=true
+            ;;
+        --json)
+            json=true
+            dry_run=true
+            ;;
         --image)
-            ((index > 0 && index + 1 < ${#arguments[@]})) || error 'use demmsoo add NAME --image IMAGE (the name must come first).'
+            ((index > 0 && index + 1 < ${#arguments[@]})) || usage_error 'use demmsoo add NAME --image IMAGE (the name must come first).'
             name="${arguments[index - 1]}"
-            [[ $name != -* ]] || error 'use demmsoo add NAME --image IMAGE (the name must come first).'
+            [[ $name != -* ]] || usage_error 'use demmsoo add NAME --image IMAGE (the name must come first).'
             # The name may already have been queued as a plain tool when it
             # is a registry tool (demmsoo add php --image ...): move it out
             # of the plain list, otherwise it would be processed twice.
@@ -1615,9 +2382,9 @@ handle_demmsoo_add() {
             index=$((index + 1))
             ;;
         --image=*)
-            ((index > 0)) || error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
+            ((index > 0)) || usage_error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
             name="${arguments[index - 1]}"
-            [[ $name != -* ]] || error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
+            [[ $name != -* ]] || usage_error 'use demmsoo add NAME --image=IMAGE (the name must come first).'
             if [[ ${requested[${#requested[@]} - 1]:-} == "$name" ]]; then
                 unset 'requested[${#requested[@]} - 1]'
             fi
@@ -1625,7 +2392,7 @@ handle_demmsoo_add() {
             pin_images+=("${argument#*=}")
             ;;
         -*)
-            error "unknown demmsoo add option: $argument"
+            usage_error "unknown demmsoo add option: $argument"
             ;;
         *)
             if [[ $argument == *:* ]]; then
@@ -1640,7 +2407,7 @@ handle_demmsoo_add() {
     done
 
     if [[ ${#requested[@]} -eq 0 && ${#pin_names[@]} -eq 0 ]]; then
-        error 'demmsoo add requires at least one tool name.'
+        usage_error 'demmsoo add requires at least one tool name.'
     fi
 
     for tool_name in $(demmsoo_all_tools); do
@@ -1650,7 +2417,7 @@ handle_demmsoo_add() {
     # Plain names must exist as registry or project tools.
     for tool_name in "${requested[@]}"; do
         if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
-            error "unknown tool: $tool_name. Available tools: ${available[*]}. For a tool that is not registered use: demmsoo add ${tool_name}:IMAGE_TAG."
+            usage_error "unknown tool: $tool_name. Available tools: ${available[*]}. For a tool that is not registered use: demmsoo add ${tool_name}:IMAGE_TAG."
         fi
     done
 
@@ -1661,12 +2428,62 @@ handle_demmsoo_add() {
     for ((index = 0; index < ${#pin_names[@]}; index++)); do
         name="${pin_names[index]}"
         image_ref="${pin_images[index]}"
-        [[ $image_ref =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "invalid image '$image_ref'."
+        [[ $image_ref =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || usage_error "invalid image '$image_ref'."
+    done
+
+    if [[ $dry_run == true ]]; then
+        for ((index = 0; index < ${#pin_names[@]}; index++)); do
+            name="${pin_names[index]}"
+            image_ref="${pin_images[index]}"
+            if declare -F "demmsoo_tool_${name}" >/dev/null; then
+                actions+=("pin:$name:$image_ref")
+            else
+                actions+=("define:$name:$image_ref")
+            fi
+        done
+        for tool_name in "${requested[@]}"; do
+            "demmsoo_tool_${tool_name}"
+            for tool_command in "${TOOL_COMMANDS[@]}"; do
+                actions+=("shim:$HOME/.local/bin/$tool_command")
+            done
+        done
+        for ((index = 0; index < ${#pin_names[@]}; index++)); do
+            name="${pin_names[index]}"
+            if declare -F "demmsoo_tool_${name}" >/dev/null; then
+                "demmsoo_tool_${name}"
+                for tool_command in "${TOOL_COMMANDS[@]}"; do
+                    actions+=("shim:$HOME/.local/bin/$tool_command")
+                done
+            else
+                actions+=("shim:$HOME/.local/bin/$name")
+            fi
+        done
+        if [[ $json == true ]]; then
+            printf '{"schema":"demmsoo.add.v1","dry_run":true,"actions":['
+            for ((index = 0; index < ${#actions[@]}; index++)); do
+                if ((index > 0)); then
+                    printf ','
+                fi
+                printf '"%s"' "$(json_escape "${actions[index]}")"
+            done
+            printf ']}\n'
+        else
+            for argument in "${actions[@]}"; do
+                printf '  %s\n' "$argument"
+            done
+            printf '%s\n' 'Dry run: nothing was installed.'
+        fi
+        exit 0
+    fi
+
+    for ((index = 0; index < ${#pin_names[@]}; index++)); do
+        name="${pin_names[index]}"
+        image_ref="${pin_images[index]}"
         was_defined=''
         if declare -F "demmsoo_tool_${name}" >/dev/null; then
             was_defined=1
             "demmsoo_tool_${name}"
-            printf 'demmsoo: pinning %s to %s (saved in %s)\n' "$name" "$image_ref" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
+            info "pinning $name to $image_ref (saved in ${DEMMSOO_CUSTOM_TOOLS#"$HOME"/})"
         else
             TOOL_NAME="$name"
             TOOL_COMMANDS=("$name")
@@ -1683,7 +2500,7 @@ handle_demmsoo_add() {
             TOOL_SERVER_ADAPTERS=()
             TOOL_HOOKS=()
             TOOL_RUN=()
-            printf 'demmsoo: defining %s from %s (saved in %s)\n' "$name" "$image_ref" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
+            info "defining $name from $image_ref (saved in ${DEMMSOO_CUSTOM_TOOLS#"$HOME"/})"
         fi
         TOOL_IMAGE="$image_ref"
         if [[ -n $was_defined ]]; then
@@ -1714,13 +2531,13 @@ handle_demmsoo_add() {
 
             if [[ -e $destination || -L $destination ]]; then
                 if [[ -f $destination ]] && grep -Fq '.demmsoo-dispatcher' "$destination" 2>/dev/null; then
-                    printf 'demmsoo: shim already installed, updating: %s\n' "$destination"
+                    info "shim already installed, updating: $destination"
                 else
                     printf 'demmsoo: refusing to overwrite existing file: %s\n' "$destination" >&2
                     continue
                 fi
             else
-                printf 'demmsoo: installing shim: %s\n' "$destination"
+                info "installing shim: $destination"
             fi
 
             shim_content="$(demmsoo_shim_template)"
@@ -1740,18 +2557,22 @@ handle_demmsoo_remove() {
     local -a requested=() removed=() available=()
     local -a remaining_images=() remaining_names=() remaining_caches=()
     local -a actions=() notes=()
-    local all=false dry_run=false argument tool_name tool_command destination
-    local image_id image_name running cache_dir keep pinned
+    local all=false dry_run=false json=false argument tool_name tool_command destination
+    local image_id image_name running cache_dir keep pinned index
 
     for argument in "${arguments[@]}"; do
         case "$argument" in
         --all) all=true ;;
         --dry-run | -n) dry_run=true ;;
+        --json)
+            json=true
+            dry_run=true
+            ;;
         -h | --help)
             subcommand_usage remove
             ;;
         -*)
-            error "unknown demmsoo remove option: $argument"
+            usage_error "unknown demmsoo remove option: $argument"
             ;;
         *)
             requested+=("$argument")
@@ -1760,7 +2581,7 @@ handle_demmsoo_remove() {
     done
 
     if [[ $all != true && ${#requested[@]} -eq 0 ]]; then
-        error 'demmsoo remove requires at least one tool name (or --all).'
+        usage_error 'demmsoo remove requires at least one tool name (or --all).'
     fi
 
     for tool_name in $(demmsoo_all_tools); do
@@ -1773,7 +2594,7 @@ handle_demmsoo_remove() {
     if [[ $all != true ]]; then
         for tool_name in "${requested[@]}"; do
             if ! declare -F "demmsoo_tool_${tool_name}" >/dev/null; then
-                error "unknown tool: $tool_name. Available tools: ${available[*]}."
+                usage_error "unknown tool: $tool_name. Available tools: ${available[*]}."
             fi
             removed+=("$tool_name")
         done
@@ -1895,26 +2716,58 @@ handle_demmsoo_remove() {
         fi
     done
 
-    printf 'Removing: %s\n' "${removed[*]}"
-    printf '%s\n' '-------------------------------'
-    if [[ ${#actions[@]} -eq 0 ]]; then
-        printf '%s\n' 'Nothing to remove.'
-    else
-        for argument in "${actions[@]}"; do
-            if [[ ${argument%%:*} == definition ]]; then
-                printf '  remove: definition of %s (%s)\n' "${argument#*:}" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
-            else
-                printf '  remove: %s\n' "${argument#*:}"
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.remove.v1","dry_run":%s,"tools":[' "$dry_run"
+        for ((index = 0; index < ${#removed[@]}; index++)); do
+            if ((index > 0)); then
+                printf ','
             fi
+            printf '"%s"' "$(json_escape "${removed[index]}")"
         done
+        printf '],"actions":['
+        for ((index = 0; index < ${#actions[@]}; index++)); do
+            if ((index > 0)); then
+                printf ','
+            fi
+            printf '"%s"' "$(json_escape "${actions[index]}")"
+        done
+        printf '],"notes":['
+        for ((index = 0; index < ${#notes[@]}; index++)); do
+            if ((index > 0)); then
+                printf ','
+            fi
+            printf '"%s"' "$(json_escape "${notes[index]}")"
+        done
+        printf ']}\n'
+        if [[ $dry_run == true ]]; then
+            exit 0
+        fi
+    elif [[ $DEMMSOO_QUIET != true ]]; then
+        printf 'Removing: %s\n' "${removed[*]}"
+        printf '%s\n' '-------------------------------'
+        if [[ ${#actions[@]} -eq 0 ]]; then
+            printf '%s\n' 'Nothing to remove.'
+        else
+            for argument in "${actions[@]}"; do
+                if [[ ${argument%%:*} == definition ]]; then
+                    printf '  remove: definition of %s (%s)\n' "${argument#*:}" "${DEMMSOO_CUSTOM_TOOLS#"$HOME"/}"
+                else
+                    printf '  remove: %s\n' "${argument#*:}"
+                fi
+            done
+        fi
+        for argument in "${notes[@]}"; do
+            printf '  note:   %s\n' "$argument"
+        done
+        printf '%s\n' '-------------------------------'
+
+        if [[ $dry_run == true ]]; then
+            printf '%s\n' 'Dry run: nothing was removed.'
+            exit 0
+        fi
     fi
-    for argument in "${notes[@]}"; do
-        printf '  note:   %s\n' "$argument"
-    done
-    printf '%s\n' '-------------------------------'
 
     if [[ $dry_run == true ]]; then
-        printf '%s\n' 'Dry run: nothing was removed.'
         exit 0
     fi
 
@@ -1939,8 +2792,10 @@ handle_demmsoo_remove() {
         esac
     done
 
-    printf '%s\n' 'Remove complete.'
-    printf '%s\n' 'Project files (.demmsoo.ini, .demmsoo.sh, .demmsoo.lock) were left untouched.'
+    if [[ $json != true && $DEMMSOO_QUIET != true ]]; then
+        printf '%s\n' 'Remove complete.'
+        printf '%s\n' 'Project files (.demmsoo.ini, .demmsoo.sh, .demmsoo.lock) were left untouched.'
+    fi
 }
 
 handle_demmsoo_run() {
@@ -1948,6 +2803,9 @@ handle_demmsoo_run() {
     local index argument
     local run_image=''
     local run_entrypoint=''
+    local run_dry_run=false run_json=false
+    local run_network='' run_pull='' run_user='' run_workdir=''
+    local run_read_only=false
 
     tool_user='host'
     tool_entrypoint=''
@@ -1964,7 +2822,19 @@ handle_demmsoo_run() {
     tool_hooks=()
     tool_run=()
 
+    # Global --quiet: suppress informational messages, keep errors and warnings.
+    while [[ ${arguments[0]:-} == '--quiet' ]]; do
+        DEMMSOO_QUIET=true
+        arguments=("${arguments[@]:1}")
+    done
+
     case "${arguments[0]:-}" in
+    '')
+        # Bare "demmsoo": show the main help instead of an unknown-subcommand
+        # error, so the first probe of the CLI is useful.
+        usage
+        exit 0
+        ;;
     run) ;;
     add)
         handle_demmsoo_add "${arguments[@]:1}"
@@ -1998,12 +2868,42 @@ handle_demmsoo_run() {
         handle_demmsoo_lock "${arguments[@]:1}"
         exit 0
         ;;
+    doctor)
+        handle_demmsoo_doctor "${arguments[@]:1}"
+        exit $?
+        ;;
+    skill)
+        handle_demmsoo_skill "${arguments[@]:1}"
+        exit $?
+        ;;
+    completion)
+        handle_demmsoo_completion "${arguments[@]:1}"
+        exit $?
+        ;;
+    help)
+        if [[ -n ${arguments[1]:-} ]]; then
+            case "${arguments[1]}" in
+            add | list | search | run | remove | config | allow | deny | lock | doctor | skill | completion)
+                subcommand_usage "${arguments[1]}"
+                ;;
+            *)
+                usage_error "unknown demmsoo subcommand: ${arguments[1]}. Supported: add, allow, completion, config, deny, doctor, list, lock, remove, run, search, skill."
+                ;;
+            esac
+        fi
+        usage
+        exit 0
+        ;;
+    --version)
+        printf 'demmsoo %s\n' "$DEMMSOO_VERSION"
+        exit 0
+        ;;
     -h | --help)
         usage
         exit 0
         ;;
     *)
-        error "unknown demmsoo subcommand: ${arguments[0]:-}. Supported: add, allow, config, deny, list, lock, remove, run, search."
+        usage_error "unknown demmsoo subcommand: ${arguments[0]:-}. Supported: add, allow, completion, config, deny, doctor, list, lock, remove, run, search, skill."
         ;;
     esac
 
@@ -2015,7 +2915,7 @@ handle_demmsoo_run() {
             subcommand_usage run
             ;;
         --image | -i)
-            ((index + 1 < ${#arguments[@]})) || error '--image requires a value.'
+            ((index + 1 < ${#arguments[@]})) || usage_error '--image requires a value.'
             run_image="${arguments[index + 1]}"
             index=$((index + 1))
             ;;
@@ -2023,7 +2923,7 @@ handle_demmsoo_run() {
             run_image="${argument#*=}"
             ;;
         --entrypoint)
-            ((index + 1 < ${#arguments[@]})) || error '--entrypoint requires a value.'
+            ((index + 1 < ${#arguments[@]})) || usage_error '--entrypoint requires a value.'
             run_entrypoint="${arguments[index + 1]}"
             index=$((index + 1))
             ;;
@@ -2031,7 +2931,7 @@ handle_demmsoo_run() {
             run_entrypoint="${argument#*=}"
             ;;
         --env | -e)
-            ((index + 1 < ${#arguments[@]})) || error '--env requires a value.'
+            ((index + 1 < ${#arguments[@]})) || usage_error '--env requires a value.'
             tool_env+=("${arguments[index + 1]}")
             index=$((index + 1))
             ;;
@@ -2039,32 +2939,89 @@ handle_demmsoo_run() {
             tool_env+=("${argument#*=}")
             ;;
         --mount | -m)
-            ((index + 1 < ${#arguments[@]})) || error '--mount requires a value.'
+            ((index + 1 < ${#arguments[@]})) || usage_error '--mount requires a value.'
             tool_mounts+=("${arguments[index + 1]}")
             index=$((index + 1))
             ;;
         --mount=*)
             tool_mounts+=("${argument#*=}")
             ;;
+        --dry-run | -n)
+            run_dry_run=true
+            ;;
+        --json)
+            run_json=true
+            ;;
+        --network)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--network requires a value.'
+            run_network="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --network=*)
+            run_network="${argument#*=}"
+            ;;
+        --pull)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--pull requires a value.'
+            run_pull="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --pull=*)
+            run_pull="${argument#*=}"
+            ;;
+        --user)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--user requires a value.'
+            run_user="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --user=*)
+            run_user="${argument#*=}"
+            ;;
+        --workdir)
+            ((index + 1 < ${#arguments[@]})) || usage_error '--workdir requires a value.'
+            run_workdir="${arguments[index + 1]}"
+            index=$((index + 1))
+            ;;
+        --workdir=*)
+            run_workdir="${argument#*=}"
+            ;;
+        --read-only)
+            run_read_only=true
+            ;;
         --)
-            ((index + 1 < ${#arguments[@]})) || error 'demmsoo run requires a command after --.'
-            [[ -n $run_image ]] || error 'demmsoo run requires --image.'
-            [[ $run_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || error "Invalid image: $run_image."
+            ((index + 1 < ${#arguments[@]})) || usage_error 'demmsoo run requires a command after --.'
+            [[ -n $run_image ]] || usage_error 'demmsoo run requires --image.'
+            [[ $run_image =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]] || usage_error "Invalid image: $run_image."
 
             image="$run_image"
             container_command=''
             tool_entrypoint="$run_entrypoint"
             command_args=("${arguments[@]:index+1}")
+            RUN_DRY_RUN="$run_dry_run"
+            RUN_JSON="$run_json"
+            RUN_NETWORK="$run_network"
+            RUN_PULL="$run_pull"
+            RUN_USER="$run_user"
+            RUN_WORKDIR="$run_workdir"
+            RUN_READ_ONLY="$run_read_only"
             return 0
             ;;
         *)
-            error "unknown demmsoo run option: $argument"
+            usage_error "unknown demmsoo run option: $argument"
             ;;
         esac
     done
 
-    error 'demmsoo run requires a command after --.'
+    usage_error 'demmsoo run requires a command after --.'
 }
+
+# demmsoo run sandbox options: set by handle_demmsoo_run, empty for shims.
+RUN_DRY_RUN=false
+RUN_JSON=false
+RUN_NETWORK=''
+RUN_PULL=''
+RUN_USER=''
+RUN_WORKDIR=''
+RUN_READ_ONLY=false
 
 if [[ $command_name == 'demmsoo' ]]; then
     handle_demmsoo_run "${command_args[@]}"
@@ -2085,6 +3042,9 @@ user_options=(-u "$(id -u):$(id -g)")
 if [[ $tool_user == root ]]; then
     user_options=()
 fi
+if [[ -n $RUN_USER ]]; then
+    user_options=(-u "$RUN_USER")
+fi
 
 entrypoint_options=()
 if [[ -n $tool_entrypoint ]]; then
@@ -2092,7 +3052,16 @@ if [[ -n $tool_entrypoint ]]; then
 fi
 
 docker_options=()
-volume_options=(-v "$working_dir:$working_dir" -w "$working_dir")
+if [[ -n $RUN_NETWORK ]]; then
+    docker_options+=(--network "$RUN_NETWORK")
+fi
+if [[ -n $RUN_PULL ]]; then
+    docker_options+=(--pull "$RUN_PULL")
+fi
+if [[ $RUN_READ_ONLY == true ]]; then
+    docker_options+=(--read-only)
+fi
+volume_options=(-v "$working_dir:$working_dir" -w "${RUN_WORKDIR:-$working_dir}")
 for tool_mount in "${tool_mounts[@]}"; do
     # Warn (not block): mounting system paths is legitimate for advanced use,
     # but a mount source of / or a system directory exposes the host to the
@@ -2133,11 +3102,11 @@ add_publish() {
         host_port="$mapping"
         container_port="$mapping"
     else
-        error "Invalid port mapping: $mapping. Use PORT or HOST_PORT:CONTAINER_PORT."
+        usage_error "Invalid port mapping: $mapping. Use PORT or HOST_PORT:CONTAINER_PORT."
     fi
 
     if ((host_port > 65535 || container_port > 65535)); then
-        error 'Port values must be between 1 and 65535.'
+        usage_error 'Port values must be between 1 and 65535.'
     fi
 
     PUBLISHED_HOST_PORT="$host_port"
@@ -2150,7 +3119,7 @@ for ((index = 0; index < ${#wrapper_options[@]}; index++)); do
         user_options=()
         ;;
     --demmsoo-port)
-        ((index + 1 < ${#wrapper_options[@]})) || error '--demmsoo-port requires a value.'
+        ((index + 1 < ${#wrapper_options[@]})) || usage_error '--demmsoo-port requires a value.'
         add_publish "${wrapper_options[index + 1]}"
         index=$((index + 1))
         ;;
@@ -2605,6 +3574,38 @@ if [[ -n $container_command ]]; then
     run_command+=("$container_command")
 fi
 run_command+=("${command_args[@]}")
+
+if [[ $RUN_DRY_RUN == true || $RUN_JSON == true ]]; then
+    docker_command=(docker run --rm)
+    docker_command+=("${interactive[@]}")
+    docker_command+=("${user_options[@]}")
+    docker_command+=("${entrypoint_options[@]}")
+    docker_command+=("${docker_options[@]}")
+    docker_command+=("${volume_options[@]}")
+    docker_command+=("${environment_options[@]}")
+    docker_command+=("$image")
+    docker_command+=("${run_command[@]}")
+
+    if [[ $RUN_JSON == true ]]; then
+        printf '{"schema":"demmsoo.run.v1","image":"%s","command":[' "$(json_escape "$image")"
+        for ((index = 0; index < ${#docker_command[@]}; index++)); do
+            if ((index > 0)); then
+                printf ','
+            fi
+            printf '"%s"' "$(json_escape "${docker_command[index]}")"
+        done
+        printf ']}\n'
+    else
+        printf '%s' "$(shell_quote "${docker_command[0]}")"
+        for ((index = 1; index < ${#docker_command[@]}; index++)); do
+            printf ' %s' "$(shell_quote "${docker_command[index]}")"
+        done
+        printf '\n'
+    fi
+    exit 0
+fi
+
+require_docker
 
 exec docker run --rm \
     "${interactive[@]}" \

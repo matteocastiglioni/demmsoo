@@ -1,0 +1,22 @@
+[
+  { "query": "I need to run PHP 8.3 and Composer for this project but neither is installed on my machine and I don't want to install them globally", "should_trigger": true },
+  { "query": "how do I run node and npm without installing node on my laptop", "should_trigger": true },
+  { "query": "our CI runner is a bare ubuntu image, can we run composer install without setting up php first?", "should_trigger": true },
+  { "query": "I keep switching php versions between projects and nvm/asdf is a pain, is there a cleaner way?", "should_trigger": true },
+  { "query": "run jq on this json file but jq is not installed here", "should_trigger": true },
+  { "query": "can you run a one-off command in an alpine container to check /etc/os-release?", "should_trigger": true },
+  { "query": "the project has a .demmsoo.ini file, how do I make the agent use it?", "should_trigger": true },
+  { "query": "I want to pin python 3.11 for this repo in a file I can commit", "should_trigger": true },
+  { "query": "my coding agent sandbox has no php, node or composer installed, how should it run the tests?", "should_trigger": true },
+  { "query": "is there a way to run terraform without installing it on the host?", "should_trigger": true },
+  { "query": "install php 8.3 with apt on ubuntu", "should_trigger": false },
+  { "query": "how do I configure nvm to use node 20 by default", "should_trigger": false },
+  { "query": "write a Dockerfile for a node app", "should_trigger": false },
+  { "query": "my docker container exits immediately, how do I debug it?", "should_trigger": false },
+  { "query": "set up a docker compose file with mysql and redis for my php app", "should_trigger": false },
+  { "query": "why is docker build so slow on my machine", "should_trigger": false },
+  { "query": "add a devcontainer.json to this repo for VS Code", "should_trigger": false },
+  { "query": "how do I install composer globally on macOS", "should_trigger": false },
+  { "query": "configure a GitHub Actions workflow to cache npm dependencies", "should_trigger": false },
+  { "query": "what is the difference between a docker image and a container", "should_trigger": false }
+]

@@ -134,6 +134,7 @@ ASSEMBLED="$TMP_DIR/.demmsoo-tools.sh"
 } >"$ASSEMBLED"
 cp "$ASSEMBLED" "$FAKE_HOME/.local/bin/.demmsoo-tools.sh"
 cp "$REPO_DIR/dispatcher.sh" "$DISPATCHER"
+cp "$REPO_DIR/skills/demmsoo/SKILL.md" "$FAKE_HOME/.local/bin/.demmsoo-skill.md"
 chmod +x "$DISPATCHER"
 
 export HOME="$FAKE_HOME"
@@ -272,12 +273,114 @@ else
     failures=$((failures + 1))
 fi
 
-# "help" is not a subcommand: -h and --help already cover it.
-run_case "help is not a subcommand" \
-    'demmsoo: unknown demmsoo subcommand: help. Supported: add, allow, config, deny, list, lock, remove, run, search.' \
+run_case "demmsoo help prints the main help" \
+    "$(cat "$TMP_DIR/main_help")" \
     demmsoo help
 
-for subcommand in add list search run remove config allow deny lock; do
+run_case "bare demmsoo prints the main help" \
+    "$(cat "$TMP_DIR/main_help")" \
+    demmsoo
+
+"$DISPATCHER" demmsoo list --help >"$TMP_DIR/list_help" 2>&1 || true
+run_case "demmsoo help SUBCOMMAND prints the subcommand help" \
+    "$(cat "$TMP_DIR/list_help")" \
+    demmsoo help list
+
+run_case "demmsoo --version prints the version" \
+    'demmsoo dev' \
+    demmsoo --version
+
+# --- demmsoo skill ------------------------------------------------------------
+
+SKILLS_DIR="$TMP_DIR/skills"
+run_case "demmsoo skill install copies the embedded skill" \
+    "demmsoo: skill installed: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill install --dir "$SKILLS_DIR"
+
+total=$((total + 1))
+if cmp -s "$REPO_DIR/skills/demmsoo/SKILL.md" "$SKILLS_DIR/demmsoo/SKILL.md"; then
+    printf 'PASS %s\n' "demmsoo skill install writes the exact skill file"
+else
+    printf 'FAIL %s\n' "demmsoo skill install writes the exact skill file"
+    failures=$((failures + 1))
+fi
+
+run_case "demmsoo skill install is idempotent" \
+    "demmsoo: skill already up to date: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill install --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill status reports an up-to-date skill" \
+    "demmsoo: skill installed and up to date: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill status --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill status --json emits a stable document" \
+    "{\"schema\":\"demmsoo.skill.v1\",\"path\":\"$SKILLS_DIR/demmsoo/SKILL.md\",\"installed\":true,\"current\":true}" \
+    demmsoo skill status --dir "$SKILLS_DIR" --json
+
+printf 'modified\n' >>"$SKILLS_DIR/demmsoo/SKILL.md"
+run_case "demmsoo skill status reports an outdated skill" \
+    "demmsoo: skill installed but outdated: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill status --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill remove refuses a modified skill" \
+    "demmsoo: refusing to remove a modified skill: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill remove --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill install restores a modified skill" \
+    "demmsoo: skill installed: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill install --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill remove deletes the installed skill" \
+    "demmsoo: skill removed: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill remove --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill status reports a missing skill" \
+    "demmsoo: skill not installed: $SKILLS_DIR/demmsoo/SKILL.md" \
+    demmsoo skill status --dir "$SKILLS_DIR"
+
+run_case "demmsoo skill requires an action" \
+    'demmsoo: demmsoo skill requires an action: install, status or remove.' \
+    demmsoo skill
+
+run_case "demmsoo skill rejects --user with --dir" \
+    'demmsoo: use either --user or --dir, not both.' \
+    demmsoo skill install --user --dir "$SKILLS_DIR"
+
+# --- demmsoo doctor -----------------------------------------------------------
+
+doctor_output="$(cd "$WORK_DIR" && PATH="$FAKE_HOME/.local/bin:$PATH" "$DISPATCHER" demmsoo doctor </dev/null 2>&1)"
+doctor_status=$?
+total=$((total + 1))
+if [[ $doctor_status -eq 0 && $doctor_output == *'ok   bash'* && $doctor_output == *'ok   docker'* && $doctor_output == *'ok   path'* ]]; then
+    printf 'PASS %s\n' "demmsoo doctor reports a healthy environment"
+else
+    printf 'FAIL %s\n  status:   %s\n  actual:   %s\n' "demmsoo doctor reports a healthy environment" "$doctor_status" "$doctor_output"
+    failures=$((failures + 1))
+fi
+
+doctor_json="$(cd "$WORK_DIR" && PATH="$FAKE_HOME/.local/bin:$PATH" "$DISPATCHER" demmsoo doctor --json </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $doctor_json == '{"schema":"demmsoo.doctor.v1","ok":true,"checks":['* ]] &&
+    [[ $doctor_json == *'"name":"bash","status":"ok"'* ]] &&
+    [[ $doctor_json == *'"name":"docker-daemon","status":"ok"'* ]]; then
+    printf 'PASS %s\n' "demmsoo doctor --json emits a stable document"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo doctor --json emits a stable document" "$doctor_json"
+    failures=$((failures + 1))
+fi
+
+mkdir -p "$TMP_DIR/empty-home"
+doctor_fail_status=0
+doctor_fail_output="$(cd "$WORK_DIR" && HOME="$TMP_DIR/empty-home" PATH="$FAKE_BIN:/usr/bin:/bin" "$DISPATCHER" demmsoo doctor </dev/null 2>&1)" || doctor_fail_status=$?
+total=$((total + 1))
+if [[ $doctor_fail_status -ne 0 && $doctor_fail_output == *'fail path'* ]]; then
+    printf 'PASS %s\n' "demmsoo doctor exits non-zero when a check fails"
+else
+    printf 'FAIL %s\n  status:   %s\n  actual:   %s\n' "demmsoo doctor exits non-zero when a check fails" "$doctor_fail_status" "$doctor_fail_output"
+    failures=$((failures + 1))
+fi
+
+for subcommand in add list search run remove config allow deny lock doctor skill; do
     "$DISPATCHER" demmsoo "$subcommand" --help >"$TMP_DIR/sub_help" 2>&1 || true
     total=$((total + 1))
     if grep -Fq "Usage: demmsoo $subcommand" "$TMP_DIR/sub_help"; then
@@ -307,9 +410,55 @@ run_case "demmsoo run --image (occasional command)" \
     "$base alpine:3.20 sh -c echo hi" \
     demmsoo run --image alpine:3.20 -- sh -c "echo hi"
 
+run_case "demmsoo run --dry-run prints the shell-quoted command" \
+    "'docker' 'run' '--rm' '-i' '-u' '$uid:$gid' '-v' '$workdir:$workdir' '-w' '$workdir' '-e' 'SHELL=/bin/sh' '-e' 'HOME=/tmp' 'alpine:3.20' 'sh' '-c' 'echo hi'" \
+    demmsoo run --image alpine:3.20 --dry-run -- sh -c "echo hi"
+
+run_case "demmsoo run --json prints the command as a JSON document" \
+    "{\"schema\":\"demmsoo.run.v1\",\"image\":\"alpine:3.20\",\"command\":[\"docker\",\"run\",\"--rm\",\"-i\",\"-u\",\"$uid:$gid\",\"-v\",\"$workdir:$workdir\",\"-w\",\"$workdir\",\"-e\",\"SHELL=/bin/sh\",\"-e\",\"HOME=/tmp\",\"alpine:3.20\",\"sh\",\"-c\",\"echo hi\"]}" \
+    demmsoo run --image alpine:3.20 --json -- sh -c "echo hi"
+
+run_case "demmsoo run sandbox flags reach docker" \
+    "'docker' 'run' '--rm' '-i' '-u' '1000:1000' '--network' 'none' '--pull' 'never' '--read-only' '-v' '$workdir:$workdir' '-w' '/tmp' '-e' 'SHELL=/bin/sh' '-e' 'HOME=/tmp' 'alpine:3.20' 'sh' '-c' 'echo hi'" \
+    demmsoo run --image alpine:3.20 --network none --pull never --read-only --user 1000:1000 --workdir /tmp --dry-run -- sh -c "echo hi"
+
 run_case "unknown tool is rejected" \
     "demmsoo: unsupported shim command: rustc" \
     rustc --version
+
+# --- Exit codes ---------------------------------------------------------------
+
+run_case_status() {
+    local expected_status="$1" description="$2"
+    shift 2
+    total=$((total + 1))
+    local actual_status=0
+    (cd "$WORK_DIR" && "$DISPATCHER" "$@" >/dev/null 2>&1 </dev/null) || actual_status=$?
+    if [[ $actual_status -eq $expected_status ]]; then
+        printf 'PASS %s\n' "$description"
+    else
+        printf 'FAIL %s\n  expected status: %s\n  actual status:   %s\n' "$description" "$expected_status" "$actual_status"
+        failures=$((failures + 1))
+    fi
+}
+
+run_case_status 0 "bare demmsoo exits 0" demmsoo
+run_case_status 2 "usage error exits 2 (unknown subcommand)" demmsoo nosuchcommand
+run_case_status 2 "usage error exits 2 (unknown list option)" demmsoo list --nosuchoption
+run_case_status 2 "usage error exits 2 (unknown tool)" rustc --version
+
+APPROVAL_DIR="$TMP_DIR/approval-dir"
+mkdir -p "$APPROVAL_DIR"
+printf 'demmsoo_override_python() {\n    TOOL_IMAGE="python:3.11-alpine"\n}\n' >"$APPROVAL_DIR/.demmsoo.sh"
+approval_status=0
+(cd "$APPROVAL_DIR" && "$DISPATCHER" demmsoo allow </dev/null >/dev/null 2>&1) || approval_status=$?
+total=$((total + 1))
+if [[ $approval_status -eq 3 ]]; then
+    printf 'PASS %s\n' "approval error exits 3 (allow without --yes in a pipe)"
+else
+    printf 'FAIL %s\n  expected status: 3\n  actual status:   %s\n' "approval error exits 3 (allow without --yes in a pipe)" "$approval_status"
+    failures=$((failures + 1))
+fi
 
 # --- Project configuration, trust, lockfile ------------------------------------
 
@@ -352,7 +501,21 @@ run_case_in "$PROJ_DIR" "untrusted project config is ignored with a warning" \
 $proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.12-alpine python --version" \
     python --version
 
-printf 'y\n' | (cd "$PROJ_DIR" && "$DISPATCHER" demmsoo allow) >/dev/null
+(cd "$PROJ_DIR" && "$DISPATCHER" demmsoo allow --yes) >/dev/null
+
+run_case_in "$PROJ_DIR" "demmsoo allow without --yes fails when stdin is not a terminal" \
+    'demmsoo: demmsoo allow requires a terminal for confirmation; pass --yes to approve non-interactively.' \
+    demmsoo allow
+
+"$DISPATCHER" demmsoo deny "$PROJ_DIR" >/dev/null
+run_case "demmsoo allow --yes DIR approves non-interactively" \
+    "demmsoo: config trusted for $PROJ_DIR" \
+    demmsoo allow --yes "$PROJ_DIR"
+
+"$DISPATCHER" demmsoo deny "$PROJ_DIR" >/dev/null
+run_case "demmsoo allow -y approves non-interactively" \
+    "demmsoo: config trusted for $PROJ_DIR" \
+    demmsoo allow -y "$PROJ_DIR"
 
 run_case_in "$PROJ_DIR" "trusted project config overrides image" \
     "$proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.11-alpine python --version" \
@@ -431,6 +594,24 @@ resolved image:   python:3.10-alpine
 resolved command: python" \
     demmsoo config python
 
+JSON_CONFIG_DIR="$TMP_DIR/json-config"
+mkdir -p "$JSON_CONFIG_DIR"
+run_case_in "$JSON_CONFIG_DIR" "demmsoo config --json emits a stable document" \
+    "{\"schema\":\"demmsoo.config.v1\",\"global_config\":{\"path\":\"$FAKE_HOME/.config/demmsoo/config.sh\",\"present\":true},\"manifest\":{\"path\":null,\"searched_from\":\"$JSON_CONFIG_DIR\"},\"project_config\":{\"path\":null,\"trusted\":false,\"searched_from\":\"$JSON_CONFIG_DIR\"},\"lockfile\":{\"path\":null},\"command\":null}" \
+    demmsoo config --json
+
+run_case_in "$MANIF_DIR" "demmsoo config --json resolves a command" \
+    "{\"schema\":\"demmsoo.config.v1\",\"global_config\":{\"path\":\"$FAKE_HOME/.config/demmsoo/config.sh\",\"present\":true},\"manifest\":{\"path\":\"$MANIF_DIR/.demmsoo.ini\",\"searched_from\":\"$MANIF_DIR\"},\"project_config\":{\"path\":null,\"trusted\":false,\"searched_from\":\"$MANIF_DIR\"},\"lockfile\":{\"path\":null},\"command\":{\"name\":\"python\",\"resolved_image\":\"python:3.10-alpine\",\"derived_image\":null,\"custom_run\":[],\"resolved_command\":\"python\"}}" \
+    demmsoo config --json python
+
+run_case_in "$JSON_CONFIG_DIR" "demmsoo config rejects an unknown tool" \
+    "demmsoo: unknown tool: nosuchtool. Available tools: composer jq node npm npx php python." \
+    demmsoo config nosuchtool
+
+run_case_in "$JSON_CONFIG_DIR" "demmsoo config --json rejects an unknown tool" \
+    "demmsoo: unknown tool: nosuchtool. Available tools: composer jq node npm npx php python." \
+    demmsoo config --json nosuchtool
+
 BAD_MANIF="$TMP_DIR/bad-manif"
 mkdir -p "$BAD_MANIF"
 printf '[python]\nimage = x -y\n' >"$BAD_MANIF/.demmsoo.ini"
@@ -493,6 +674,77 @@ run_case_in "$PROJ_DIR" "lockfile wins over project config" \
     "$proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache sha256:fakeimageid python --version" \
     python --version
 
+# --- demmsoo lock --check / --json -------------------------------------------
+
+LOCK_CHECK_DIR="$TMP_DIR/lock-check"
+mkdir -p "$LOCK_CHECK_DIR"
+lock_check_status=0
+(cd "$LOCK_CHECK_DIR" && "$DISPATCHER" demmsoo lock --check python >/dev/null 2>&1) || lock_check_status=$?
+total=$((total + 1))
+if [[ $lock_check_status -eq 1 ]]; then
+    printf 'PASS %s\n' "demmsoo lock --check fails when the lockfile is missing"
+else
+    printf 'FAIL %s\n  status:   %s\n' "demmsoo lock --check fails when the lockfile is missing" "$lock_check_status"
+    failures=$((failures + 1))
+fi
+
+(cd "$LOCK_CHECK_DIR" && "$DISPATCHER" demmsoo lock python) >/dev/null
+lock_check_status=0
+(cd "$LOCK_CHECK_DIR" && "$DISPATCHER" demmsoo lock --check python >/dev/null 2>&1) || lock_check_status=$?
+total=$((total + 1))
+if [[ $lock_check_status -eq 0 ]]; then
+    printf 'PASS %s\n' "demmsoo lock --check succeeds when the lockfile is up to date"
+else
+    printf 'FAIL %s\n  status:   %s\n' "demmsoo lock --check succeeds when the lockfile is up to date" "$lock_check_status"
+    failures=$((failures + 1))
+fi
+
+run_case_in "$LOCK_CHECK_DIR" "demmsoo lock --json emits a stable document" \
+    "{\"schema\":\"demmsoo.lock.v1\",\"path\":\"$LOCK_CHECK_DIR/.demmsoo.lock\",\"tools\":[\"python\"],\"up_to_date\":true}" \
+    demmsoo lock --json python
+
+# --- demmsoo add --dry-run / --json ------------------------------------------
+
+ADD_DRY_HOME="$TMP_DIR/add-dry-home"
+mkdir -p "$ADD_DRY_HOME/.local/bin"
+add_dry_output="$(cd "$WORK_DIR" && HOME="$ADD_DRY_HOME" "$DISPATCHER" demmsoo add php --dry-run </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $add_dry_output == *"shim:$ADD_DRY_HOME/.local/bin/php"* ]] &&
+    [[ $add_dry_output == *'Dry run: nothing was installed.'* ]] &&
+    [[ ! -e $ADD_DRY_HOME/.local/bin/php ]]; then
+    printf 'PASS %s\n' "demmsoo add --dry-run prints the plan and installs nothing"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo add --dry-run prints the plan and installs nothing" "$add_dry_output"
+    failures=$((failures + 1))
+fi
+
+add_json_output="$(cd "$WORK_DIR" && HOME="$ADD_DRY_HOME" "$DISPATCHER" demmsoo add php --json </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $add_json_output == "{\"schema\":\"demmsoo.add.v1\",\"dry_run\":true,\"actions\":[\"shim:$ADD_DRY_HOME/.local/bin/php\"]}" ]] &&
+    [[ ! -e $ADD_DRY_HOME/.local/bin/php ]]; then
+    printf 'PASS %s\n' "demmsoo add --json emits a stable document"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo add --json emits a stable document" "$add_json_output"
+    failures=$((failures + 1))
+fi
+
+# --- demmsoo remove --json ---------------------------------------------------
+
+REMOVE_JSON_HOME="$TMP_DIR/remove-json-home"
+mkdir -p "$REMOVE_JSON_HOME/.local/bin"
+printf '#!/usr/bin/env bash\n# .demmsoo-dispatcher\n' >"$REMOVE_JSON_HOME/.local/bin/php"
+chmod +x "$REMOVE_JSON_HOME/.local/bin/php"
+remove_json_output="$(cd "$WORK_DIR" && HOME="$REMOVE_JSON_HOME" "$DISPATCHER" demmsoo remove php --json </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $remove_json_output == '{"schema":"demmsoo.remove.v1","dry_run":true,"tools":["php"],"actions":["shim:'* ]] &&
+    [[ $remove_json_output == *'"notes":['* ]] &&
+    [[ -e $REMOVE_JSON_HOME/.local/bin/php ]]; then
+    printf 'PASS %s\n' "demmsoo remove --json emits a stable document and removes nothing"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo remove --json emits a stable document and removes nothing" "$remove_json_output"
+    failures=$((failures + 1))
+fi
+
 "$DISPATCHER" demmsoo deny "$PROJ_DIR" >/dev/null
 
 # The lockfile is data: deny revokes the trust of .demmsoo.sh only, the pin
@@ -502,7 +754,7 @@ run_case_in "$PROJ_DIR" "deny revokes trust but the lockfile pin keeps applying"
 $proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache sha256:fakeimageid python --version" \
     python --version
 
-printf 'y\n' | (cd "$PROJ_DIR" && "$DISPATCHER" demmsoo allow) >/dev/null
+(cd "$PROJ_DIR" && "$DISPATCHER" demmsoo allow --yes) >/dev/null
 
 run_case_in "$PROJ_DIR" "extra project tool runs" \
     "$proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -e SHELL=/bin/sh -e HOME=/tmp alpine/helm:3.14 version" \
@@ -577,6 +829,49 @@ if [[ $list_output == *'php '* ]]; then
     printf 'PASS %s\n' "demmsoo list --all shows tools that are not installed"
 else
     printf 'FAIL %s\n  actual:   %s\n' "demmsoo list --all shows tools that are not installed" "$list_output"
+    failures=$((failures + 1))
+fi
+
+list_json="$("$DISPATCHER" demmsoo list --all --json </dev/null 2>/dev/null)"
+total=$((total + 1))
+if [[ $list_json == '{"schema":"demmsoo.list.v1","tools":['* ]] &&
+    [[ $list_json == *'"name":"php","image":"php:8.4-alpine","commands":["php"]'* ]] &&
+    [[ $list_json == *'"installed":'* ]]; then
+    printf 'PASS %s\n' "demmsoo list --json emits a stable JSON document"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo list --json emits a stable JSON document" "$list_json"
+    failures=$((failures + 1))
+fi
+
+# An empty list says so on stderr instead of printing nothing.
+EMPTY_LIST_HOME="$TMP_DIR/empty-list-home"
+mkdir -p "$EMPTY_LIST_HOME/.local/bin"
+empty_list="$(cd "$WORK_DIR" && HOME="$EMPTY_LIST_HOME" "$DISPATCHER" demmsoo list </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $empty_list == 'demmsoo: no tools installed. Install one with "demmsoo add TOOL".' ]]; then
+    printf 'PASS %s\n' "demmsoo list reports an empty list"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo list reports an empty list" "$empty_list"
+    failures=$((failures + 1))
+fi
+
+empty_list_json="$(cd "$WORK_DIR" && HOME="$EMPTY_LIST_HOME" "$DISPATCHER" demmsoo list --json </dev/null 2>/dev/null)"
+total=$((total + 1))
+if [[ $empty_list_json == '{"schema":"demmsoo.list.v1","tools":[]}' ]]; then
+    printf 'PASS %s\n' "demmsoo list --json reports an empty list"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo list --json reports an empty list" "$empty_list_json"
+    failures=$((failures + 1))
+fi
+
+# Columns are padded to the longest name and image in the output.
+list_all="$("$DISPATCHER" demmsoo list --all </dev/null 2>/dev/null)"
+total=$((total + 1))
+if [[ $list_all == *'php      php:8.4-alpine'* ]] &&
+    [[ $list_all == *'composer composer:2'* ]]; then
+    printf 'PASS %s\n' "demmsoo list aligns columns to the longest name"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo list aligns columns to the longest name" "$list_all"
     failures=$((failures + 1))
 fi
 
@@ -948,7 +1243,7 @@ demmsoo_tool_mariadb() {
 demmsoo_register_tool mariadb
 EOF
 
-printf 'y\n' | (cd "$HOOK_DIR" && "$DISPATCHER" demmsoo allow) >/dev/null
+(cd "$HOOK_DIR" && "$DISPATCHER" demmsoo allow --yes) >/dev/null
 
 run_case_in "$HOOK_DIR" "hook referencing a missing function is an error" \
     'demmsoo: tool hook not found: demmsoo_hook_missing' \
@@ -969,6 +1264,25 @@ run_case "demmsoo search requires a term" \
     'demmsoo: demmsoo search requires a search term.' \
     demmsoo search
 
+# docker missing from PATH: the dispatcher must fail with exit code 4.
+NO_DOCKER_BIN="$TMP_DIR/no-docker-bin"
+mkdir -p "$NO_DOCKER_BIN"
+for tool in bash sh env dirname sed cut sort head tr wc tput grep cat mkdir rm mv cp chmod mktemp id printf; do
+    tool_path="$(command -v "$tool" 2>/dev/null || true)"
+    if [[ -n $tool_path ]]; then
+        ln -sf "$tool_path" "$NO_DOCKER_BIN/$tool"
+    fi
+done
+no_docker_status=0
+no_docker_output="$(cd "$WORK_DIR" && PATH="$NO_DOCKER_BIN" "$DISPATCHER" demmsoo search php </dev/null 2>&1)" || no_docker_status=$?
+total=$((total + 1))
+if [[ $no_docker_status -eq 4 && $no_docker_output == *'docker not found in PATH'* ]]; then
+    printf 'PASS %s\n' "demmsoo search exits 4 when docker is missing"
+else
+    printf 'FAIL %s\n  status:   %s\n  actual:   %s\n' "demmsoo search exits 4 when docker is missing" "$no_docker_status" "$no_docker_output"
+    failures=$((failures + 1))
+fi
+
 run_case "demmsoo search sorts official first then stars desc" \
     '┌────────────────────────────────────┬───────┬──────────────────────────┬──────────────────────────┐
 │ NAME                               │ STARS │ DESCRIPTION              │ URL                      │
@@ -983,6 +1297,30 @@ run_case "demmsoo search sorts official first then stars desc" \
 │                                    │       │ tool                     │ community/cool-tool      │
 └────────────────────────────────────┴───────┴──────────────────────────┴──────────────────────────┘' \
     demmsoo search php
+
+run_case "demmsoo search --json emits a stable document" \
+    '{"schema":"demmsoo.search.v1","term":"php","results":[{"name":"library/official-tool","official":true,"stars":150,"description":"Official tool with stars","url":"hub.docker.com/_/official-tool"},{"name":"library/official-tool-2","official":true,"stars":50,"description":"Official tool with fewer stars","url":"hub.docker.com/_/official-tool-2"},{"name":"community/star-tool","official":false,"stars":500,"description":"Community tool with many stars","url":"hub.docker.com/r/community/star-tool"},{"name":"community/cool-tool","official":false,"stars":10,"description":"Community maintained tool","url":"hub.docker.com/r/community/cool-tool"}]}' \
+    demmsoo search --json php
+
+run_case "demmsoo search --plain prints tab-separated lines" \
+    "$(printf 'library/official-tool\t150\ttrue\tOfficial tool with stars\nlibrary/official-tool-2\t50\ttrue\tOfficial tool with fewer stars\ncommunity/star-tool\t500\tfalse\tCommunity tool with many stars\ncommunity/cool-tool\t10\tfalse\tCommunity maintained tool')" \
+    demmsoo search --plain php
+
+run_case "demmsoo search --limit caps the results" \
+    "$(printf 'library/official-tool\t150\ttrue\tOfficial tool with stars\nlibrary/official-tool-2\t50\ttrue\tOfficial tool with fewer stars')" \
+    demmsoo search --limit 2 --plain php
+
+run_case "demmsoo search --limit caps the JSON results" \
+    '{"schema":"demmsoo.search.v1","term":"php","results":[{"name":"library/official-tool","official":true,"stars":150,"description":"Official tool with stars","url":"hub.docker.com/_/official-tool"},{"name":"library/official-tool-2","official":true,"stars":50,"description":"Official tool with fewer stars","url":"hub.docker.com/_/official-tool-2"}]}' \
+    demmsoo search --limit 2 --json php
+
+run_case "demmsoo search rejects an invalid limit" \
+    'demmsoo: Invalid limit: 0. Use a positive integer.' \
+    demmsoo search --limit 0 php
+
+run_case "demmsoo search --limit requires a value" \
+    'demmsoo: --limit requires a value.' \
+    demmsoo search --limit
 
 # --- demmsoo remove -----------------------------------------------------------
 
@@ -1075,6 +1413,167 @@ if [[ ! -e "$FAKE_HOME/.local/bin/jq" && ! -e "$FAKE_HOME/.local/bin/python" &&
     printf 'PASS remove --all removes tool shims and keeps the demmsoo core\n'
 else
     printf 'FAIL remove --all removes tool shims and keeps the demmsoo core\n'
+    failures=$((failures + 1))
+fi
+
+# --- Automation contract: exit codes and JSON schemas ------------------------
+
+# Exit code 0: informational commands.
+run_case_status 0 "demmsoo --version exits 0" demmsoo --version
+run_case_status 0 "demmsoo --help exits 0" demmsoo --help
+run_case_status 0 "demmsoo help exits 0" demmsoo help
+run_case_status 0 "demmsoo help SUBCOMMAND exits 0" demmsoo help list
+run_case_status 0 "demmsoo list --json exits 0" demmsoo list --json
+run_case_status 0 "demmsoo config --json exits 0" demmsoo config --json
+
+contract_status=0
+(cd "$WORK_DIR" && PATH="$FAKE_HOME/.local/bin:$PATH" "$DISPATCHER" demmsoo doctor --json >/dev/null 2>&1 </dev/null) || contract_status=$?
+total=$((total + 1))
+if [[ $contract_status -eq 0 ]]; then
+    printf 'PASS %s\n' "demmsoo doctor --json exits 0"
+else
+    printf 'FAIL %s\n  status:   %s\n' "demmsoo doctor --json exits 0" "$contract_status"
+    failures=$((failures + 1))
+fi
+
+# Exit code 1: runtime error (skill remove refuses a modified skill).
+CONTRACT_SKILLS="$TMP_DIR/contract-skills"
+"$DISPATCHER" demmsoo skill install --dir "$CONTRACT_SKILLS" >/dev/null
+printf 'modified\n' >>"$CONTRACT_SKILLS/demmsoo/SKILL.md"
+contract_status=0
+(cd "$WORK_DIR" && "$DISPATCHER" demmsoo skill remove --dir "$CONTRACT_SKILLS" >/dev/null 2>&1 </dev/null) || contract_status=$?
+total=$((total + 1))
+if [[ $contract_status -eq 1 ]]; then
+    printf 'PASS %s\n' "runtime error exits 1 (skill remove refuses a modified skill)"
+else
+    printf 'FAIL %s\n  status:   %s\n' "runtime error exits 1 (skill remove refuses a modified skill)" "$contract_status"
+    failures=$((failures + 1))
+fi
+
+# Exit code 1: skill status is not 0 when the skill is missing or outdated.
+CONTRACT_MISSING="$TMP_DIR/contract-missing"
+contract_status=0
+(cd "$WORK_DIR" && "$DISPATCHER" demmsoo skill status --dir "$CONTRACT_MISSING" >/dev/null 2>&1 </dev/null) || contract_status=$?
+total=$((total + 1))
+if [[ $contract_status -eq 1 ]]; then
+    printf 'PASS %s\n' "skill status exits 1 when the skill is missing"
+else
+    printf 'FAIL %s\n  status:   %s\n' "skill status exits 1 when the skill is missing" "$contract_status"
+    failures=$((failures + 1))
+fi
+
+contract_status=0
+(cd "$WORK_DIR" && "$DISPATCHER" demmsoo skill status --dir "$CONTRACT_SKILLS" >/dev/null 2>&1 </dev/null) || contract_status=$?
+total=$((total + 1))
+if [[ $contract_status -eq 1 ]]; then
+    printf 'PASS %s\n' "skill status exits 1 when the skill is outdated"
+else
+    printf 'FAIL %s\n  status:   %s\n' "skill status exits 1 when the skill is outdated" "$contract_status"
+    failures=$((failures + 1))
+fi
+
+# Exit code 4: doctor reports Docker unavailable.
+contract_status=0
+(cd "$WORK_DIR" && HOME="$TMP_DIR/empty-home" PATH="$NO_DOCKER_BIN" "$DISPATCHER" demmsoo doctor >/dev/null 2>&1 </dev/null) || contract_status=$?
+total=$((total + 1))
+if [[ $contract_status -eq 4 ]]; then
+    printf 'PASS %s\n' "doctor exits 4 when docker is missing"
+else
+    printf 'FAIL %s\n  status:   %s\n' "doctor exits 4 when docker is missing" "$contract_status"
+    failures=$((failures + 1))
+fi
+
+# Every --json document carries a versioned schema field.
+check_json_schema() {
+    local name="$1"
+    shift
+    local output
+    output="$(cd "$WORK_DIR" && "$DISPATCHER" "$@" </dev/null 2>/dev/null)" || true
+    total=$((total + 1))
+    if [[ $output == "{\"schema\":\"demmsoo.${name}.v1\""* ]]; then
+        printf 'PASS %s\n' "demmsoo $name --json carries a versioned schema"
+    else
+        printf 'FAIL %s\n  actual:   %s\n' "demmsoo $name --json carries a versioned schema" "$output"
+        failures=$((failures + 1))
+    fi
+}
+
+check_json_schema list demmsoo list --json
+check_json_schema config demmsoo config --json
+check_json_schema doctor demmsoo doctor --json
+check_json_schema skill demmsoo skill status --dir "$CONTRACT_SKILLS" --json
+check_json_schema run demmsoo run --image alpine:3.20 --json -- true
+check_json_schema add demmsoo add php --json
+check_json_schema remove demmsoo remove php --json
+check_json_schema lock demmsoo lock --json php
+
+# --- demmsoo completion -------------------------------------------------------
+
+completion_bash="$("$DISPATCHER" demmsoo completion bash </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $completion_bash == *'complete -F _demmsoo_complete demmsoo'* ]] &&
+    [[ $completion_bash == *'add allow completion config deny doctor help list lock remove run search skill'* ]]; then
+    printf 'PASS %s\n' "demmsoo completion bash prints a bash completion script"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo completion bash prints a bash completion script" "$completion_bash"
+    failures=$((failures + 1))
+fi
+
+completion_zsh="$("$DISPATCHER" demmsoo completion zsh </dev/null 2>&1)"
+total=$((total + 1))
+if [[ $completion_zsh == *'#compdef demmsoo'* ]] &&
+    [[ $completion_zsh == *"'completion:Print a shell completion script'"* ]]; then
+    printf 'PASS %s\n' "demmsoo completion zsh prints a zsh completion script"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo completion zsh prints a zsh completion script" "$completion_zsh"
+    failures=$((failures + 1))
+fi
+
+run_case "demmsoo completion requires a shell" \
+    'demmsoo: demmsoo completion requires a shell: bash or zsh.' \
+    demmsoo completion
+
+run_case "demmsoo completion rejects an unsupported shell" \
+    'demmsoo: unsupported shell: fish. Supported: bash, zsh.' \
+    demmsoo completion fish
+
+# --- Global --quiet -----------------------------------------------------------
+
+QUIET_HOME="$TMP_DIR/quiet-home"
+mkdir -p "$QUIET_HOME/.local/bin"
+quiet_output="$(cd "$WORK_DIR" && HOME="$QUIET_HOME" "$DISPATCHER" demmsoo --quiet add php </dev/null 2>&1)"
+total=$((total + 1))
+if [[ -z $quiet_output && -e $QUIET_HOME/.local/bin/php ]]; then
+    printf 'PASS %s\n' "demmsoo --quiet add installs without printing"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo --quiet add installs without printing" "$quiet_output"
+    failures=$((failures + 1))
+fi
+
+quiet_output="$(cd "$WORK_DIR" && HOME="$QUIET_HOME" "$DISPATCHER" demmsoo --quiet remove php </dev/null 2>&1)"
+total=$((total + 1))
+if [[ -z $quiet_output && ! -e $QUIET_HOME/.local/bin/php ]]; then
+    printf 'PASS %s\n' "demmsoo --quiet remove removes without printing"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo --quiet remove removes without printing" "$quiet_output"
+    failures=$((failures + 1))
+fi
+
+quiet_output="$(cd "$WORK_DIR" && HOME="$QUIET_HOME" "$DISPATCHER" demmsoo --quiet skill install --dir "$TMP_DIR/quiet-skills" </dev/null 2>&1)"
+total=$((total + 1))
+if [[ -z $quiet_output && -f $TMP_DIR/quiet-skills/demmsoo/SKILL.md ]]; then
+    printf 'PASS %s\n' "demmsoo --quiet skill install installs without printing"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo --quiet skill install installs without printing" "$quiet_output"
+    failures=$((failures + 1))
+fi
+
+quiet_output="$(cd "$WORK_DIR" && HOME="$QUIET_HOME" "$DISPATCHER" demmsoo --quiet nosuchcommand </dev/null 2>&1)" || true
+total=$((total + 1))
+if [[ $quiet_output == *'unknown demmsoo subcommand: nosuchcommand'* ]]; then
+    printf 'PASS %s\n' "demmsoo --quiet still prints errors"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo --quiet still prints errors" "$quiet_output"
     failures=$((failures + 1))
 fi
 

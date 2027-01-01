@@ -1,0 +1,66 @@
+{
+  "skill_name": "demmsoo",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "This project needs PHP 8.3 and Composer, but neither is installed on this machine and I don't want to install them globally. How do I run the tests?",
+      "expected_output": "Should recognize Demmsoo as the tool for running tools without host installation. Should check Docker is available (demmsoo doctor). Should install the tools with demmsoo add php composer. Should pin PHP 8.3 in .demmsoo.ini (data, safe to commit) rather than .demmsoo.sh. Should run the tests through the shims. Should mention that each invocation starts a container.",
+      "assertions": [
+        "Uses demmsoo add php composer",
+        "Pins the PHP version in .demmsoo.ini",
+        "Explains that .demmsoo.ini is data and needs no approval",
+        "Runs demmsoo doctor to check the environment",
+        "Mentions that each invocation starts a container"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "I need to run a one-off command in an alpine container to inspect /etc/os-release, without installing a permanent command.",
+      "expected_output": "Should use demmsoo run --image alpine:3.20 -- sh -c 'cat /etc/os-release'. Should not install a shim. Should mention the -- separator and that everything after it is passed verbatim.",
+      "assertions": [
+        "Uses demmsoo run --image",
+        "Uses the -- separator before the command",
+        "Does not install a permanent shim"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Our CI job needs to approve the project's .demmsoo.sh and then add a tool defined in it. The job runs without a terminal. What commands should it run?",
+      "expected_output": "Should use demmsoo allow --yes (not a plain demmsoo allow, which fails with exit 3 when stdin is not a terminal). Should run demmsoo allow before demmsoo add, because tools defined in .demmsoo.sh are not registered until the file is approved. Should mention exit code 3 for the approval error.",
+      "assertions": [
+        "Uses demmsoo allow --yes",
+        "Runs demmsoo allow before demmsoo add",
+        "Explains that demmsoo allow without --yes fails when stdin is not a terminal",
+        "Mentions exit code 3"
+      ],
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "I want to add a tool that is not in the Demmsoo registry: the image is team/helmctl:1.2.3 and the command is helmctl. How do I do it?",
+      "expected_output": "Should use demmsoo add team/helmctl:1.2.3 (the command name is the last segment of the image reference). Should mention that a tag is mandatory for single-segment names. Should mention the explicit form demmsoo add NAME --image IMAGE for digests or registry hosts with a port. Should mention that the definition is saved as data in ~/.config/demmsoo/custom-tools.ini.",
+      "assertions": [
+        "Uses demmsoo add team/helmctl:1.2.3",
+        "Explains that the command name is the last segment of the image reference",
+        "Mentions that a tag is mandatory for single-segment names",
+        "Mentions demmsoo add NAME --image IMAGE for complex references",
+        "Mentions custom-tools.ini"
+      ],
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "A script needs to know which tools are installed and their images, in a stable machine-readable format. What should it run?",
+      "expected_output": "Should use demmsoo list --json. Should mention the schema field demmsoo.list.v1 and the fields name, image, commands, installed, project, custom. Should mention that the text output is the default and --json is the stable format.",
+      "assertions": [
+        "Uses demmsoo list --json",
+        "Mentions the schema demmsoo.list.v1",
+        "Mentions the fields name, image, commands, installed",
+        "Explains that --json is the stable machine-readable format"
+      ],
+      "files": []
+    }
+  ]
+}
