@@ -23,6 +23,8 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
   - [Project configuration (.demmsoo.sh)](#project-configuration-demmsoosh)
   - [Overridable fields](#overridable-fields)
 - [Usage](#usage)
+- [Exit codes](#exit-codes)
+- [Environment variables](#environment-variables)
 - [Shim options](#shim-options)
   - [Automatic server detection](#automatic-server-detection)
 - [Registry tools](#registry-tools)
@@ -35,6 +37,9 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
 - [Verification](#verification)
 - [Contributing](#contributing)
 - [License](#license)
+
+For AI agents and LLM tools, see [`llms.txt`](llms.txt) and the
+[Demmsoo skill](skills/demmsoo/SKILL.md).
 
 ## Why Demmsoo?
 
@@ -60,7 +65,8 @@ lives in an internal component that is never called directly.
 
 ## Quick start
 
-Docker is the only requirement. Install demmsoo with a single command:
+Docker is the only requirement (see [Requirements](#requirements) for the
+details). Install demmsoo with a single command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/matteocastiglioni/demmsoo/main/install.sh | bash
@@ -81,17 +87,24 @@ demmsoo add jq
 jq --version
 ```
 
+`demmsoo search --json TERM` prints the same results as a stable JSON
+document. `demmsoo search --plain TERM` prints one tab-separated line per
+result (`name`, `stars`, `official`, `description`) without the table, and
+`--limit N` caps the number of results.
+
 Prefer to review the installer before running it? See
 [Installation](#installation).
 
 ## Requirements
 
 - Docker Engine 24.0 or higher;
-- Bash;
+- Bash 4.3 or higher;
 - a normal user session; using `sudo` is not necessary;
 - `~/.local/bin` in the `PATH`.
 
 The project is designed primarily for Linux. The shims use Bash and may also work on macOS with Bash available and Docker Desktop, but macOS support is not tested automatically.
+
+For AI agents and LLM tools, [`llms.txt`](llms.txt) is a compact, linkable map of the project, and [`skills/demmsoo/SKILL.md`](skills/demmsoo/SKILL.md) teaches an agent how to use Demmsoo in a project.
 
 ## Installation
 
@@ -110,7 +123,7 @@ curl -fsSL -o /tmp/demmsoo-install.sh \
 && bash /tmp/demmsoo-install.sh
 ```
 
-The installer supports pinning a version (`--ref v1.5.0`) and reinstalling
+The installer supports pinning a version (`--ref v0.0.0`) and reinstalling
 without confirmation (`--force`).
 
 Alternatively, clone the repository and install from source:
@@ -138,6 +151,7 @@ The script:
 
 - installs the `demmsoo` command in `~/.local/bin`;
 - installs the license text as `~/.local/bin/.demmsoo-LICENSE`;
+- installs the agent skill as `~/.local/bin/.demmsoo-skill.md`;
 - adds `~/.local/bin` to the beginning of the `PATH` in your shell
   configuration;
 - installs nothing else on your machine: no PHP, Node.js or Composer, no
@@ -219,6 +233,7 @@ how a command is resolved:
 ```bash
 demmsoo config            # configuration files and trust state
 demmsoo config php        # also the resolved image and customizations
+demmsoo config --json     # the same data as a stable JSON document
 ```
 
 ### Global configuration
@@ -431,6 +446,16 @@ demmsoo allow          # approve the project config found from the current direc
 demmsoo deny           # revoke the approval
 ```
 
+`demmsoo allow` asks for confirmation on the terminal. In scripts, CI or AI
+agents, pass `--yes` (or `-y`) to approve without a prompt:
+
+```bash
+demmsoo allow --yes
+```
+
+Without `--yes`, `demmsoo allow` fails when stdin is not a terminal, so a
+non-interactive caller never hangs waiting for input.
+
 The approval stores the SHA-256 digest of the file content. Any later edit
 changes the digest and requires a new `demmsoo allow`. The manifest and the
 lockfile are not affected: they are data and never executed.
@@ -445,6 +470,8 @@ when the image is already present:
 ```bash
 demmsoo lock           # pin all tools
 demmsoo lock python    # pin a single tool
+demmsoo lock --check   # exit 1 when the lockfile is missing or differs
+demmsoo lock --json    # print the result as a JSON document (demmsoo.lock.v1)
 ```
 
 The lockfile is data in the same INI-like format as the manifest and wins
@@ -496,6 +523,39 @@ Notes on `TOOL_RUN`:
 
 ## Usage
 
+`demmsoo --version` prints the installed version. `demmsoo` with no arguments
+and `demmsoo help` print the main help (exit 0), and `demmsoo help SUBCOMMAND`
+prints the help of one subcommand (the same as `demmsoo SUBCOMMAND --help`).
+
+`demmsoo doctor` checks the environment: Bash version, Docker and its daemon,
+`~/.local/bin` in `PATH`, the installed dispatcher and registry, the cache
+directory and the trust state of the project config. It exits non-zero when a
+check fails. `demmsoo doctor --json` prints the same checks as a stable JSON
+document.
+
+`demmsoo skill` installs the Demmsoo agent skill for an AI agent. The skill is
+embedded in the installed `demmsoo`, so no network is needed:
+
+```bash
+demmsoo skill install          # .agents/skills/demmsoo/SKILL.md in the project
+demmsoo skill install --user   # ~/.agents/skills/demmsoo/SKILL.md
+demmsoo skill status           # exit 0 when installed and up to date
+demmsoo skill remove           # refuses to delete a modified skill
+```
+
+`--dir PATH` installs into `PATH/demmsoo/SKILL.md` (for example
+`--dir .claude/skills`). `demmsoo skill status --json` prints a stable JSON
+document (`demmsoo.skill.v1`).
+
+`demmsoo completion bash` and `demmsoo completion zsh` print a shell completion
+script. The global `--quiet` option (before the subcommand) suppresses
+informational messages while keeping errors and warnings:
+
+```bash
+demmsoo completion bash > ~/.local/share/bash-completion/completions/demmsoo
+demmsoo --quiet add php   # no output on success
+```
+
 Commands are executed in the current directory, mounted in the container with the same path and with the UID/GID of the host user.
 
 ```bash
@@ -512,6 +572,32 @@ Arguments are kept separate, so paths or values containing spaces are also suppo
 ```bash
 node -e 'console.log(process.argv[1])' 'value with spaces'
 ```
+
+## Exit codes
+
+`demmsoo` and the shims use these exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | Runtime error (missing config, failed build, hook error, ...). |
+| `2` | Usage error: unknown option, missing argument, invalid value. |
+| `3` | Approval required: `demmsoo allow` needs a terminal or `--yes`. |
+| `4` | Docker unavailable: `docker` not found in `PATH` (or `demmsoo doctor` found the daemon unreachable). |
+
+Errors are printed to stderr as `demmsoo: <message>`. A tool command run
+through a shim exits with the exit code of the tool inside the container.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `XDG_CONFIG_HOME` | Base directory for `demmsoo/config.sh` and `demmsoo/custom-tools.ini` (default `~/.config`). |
+| `XDG_CACHE_HOME` | Base directory for the `demmsoo/` cache buckets and the trust store (default `~/.cache`). |
+| `NO_COLOR` | Any non-empty value disables the colored `serving on` line. |
+| `COLUMNS` | Width used by `demmsoo search` when stdout is not a terminal (default `100`). |
+| `DEMMSOO_REPO_SLUG` | `install.sh` only: GitHub `owner/repo` to download from (default `matteocastiglioni/demmsoo`). |
+| `DEMMSOO_VERSION` | `build.sh` only: version string embedded in the installed dispatcher (default: `git describe`, then `dev`). |
 
 ## Shim options
 
@@ -664,18 +750,24 @@ on Docker Hub can still be added as a custom tool with
 
 `demmsoo list` shows the tools whose shims are installed, with their image and
 commands. Add `--all` to see every registered tool, including the ones that
-are not installed yet:
+are not installed yet. When no tool is installed, it prints a message on
+stderr instead of an empty output:
 
 ```bash
 demmsoo list          # installed tools only
 demmsoo list --all    # the whole registry
+demmsoo list --json   # the same data as a stable JSON document
 ```
 
 `demmsoo add` installs the shims for one or more tools. It refuses to overwrite
-an existing file that is not a demmsoo shim:
+an existing file that is not a demmsoo shim. `--dry-run` prints what would be
+installed without changing anything, and `--json` prints the same plan as a
+JSON document (`demmsoo.add.v1`, implies `--dry-run`):
 
 ```bash
 demmsoo add jq python
+demmsoo add jq --dry-run   # show the plan, install nothing
+demmsoo add jq --json      # the plan as JSON
 jq --version
 python --version
 ```
@@ -761,6 +853,14 @@ Options:
 - `--env KEY=VALUE` or `-e KEY=VALUE`: environment variable, repeatable;
 - `--mount HOST:CONTAINER[:ro]` or `-m HOST:CONTAINER[:ro]`: extra volume,
   repeatable;
+- `--network MODE`: Docker `--network` mode (for example `none` or `host`);
+- `--pull POLICY`: Docker `--pull` policy (`always`, `missing`, `never`);
+- `--user USER[:GROUP]`: run as this user instead of the host UID/GID;
+- `--workdir PATH`: working directory inside the container;
+- `--read-only`: mount the container root filesystem read-only;
+- `--dry-run` or `-n`: print the assembled `docker run` command instead of
+  running it (does not require Docker);
+- `--json`: print the same command as a JSON document (`demmsoo.run.v1`);
 - `--`: separates the options from the command to run (required).
 
 Everything after `--` is passed to the container verbatim, like the shim
@@ -785,6 +885,7 @@ touched:
 
 ```bash
 demmsoo remove php --dry-run   # show what would be removed
+demmsoo remove php --json      # the plan as JSON (demmsoo.remove.v1)
 demmsoo remove php             # remove shims, images and cache of php
 demmsoo remove --all           # clean up every registered tool
 ```
@@ -846,10 +947,14 @@ command -v php node composer
 php --version
 node --version
 composer --version
+demmsoo doctor
 ```
 
 `command -v` should show the shims under `~/.local/bin`, while the
 real executables are resolved exclusively inside the containers.
+`demmsoo doctor` checks Bash, Docker and its daemon, PATH, the installed
+dispatcher and registry, the cache directory and the trust state of the project
+config.
 
 `npm` and `npx` are separate registry tools: add them with
 `demmsoo add npm npx` if you need them.

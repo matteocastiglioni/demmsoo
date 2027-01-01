@@ -5,14 +5,16 @@
 agent
 skills-lock.json
 CLAUDE.md
-AGENTS.md
 
-/docs
-
-# Project-local lint tools (downloaded by tools/setup-linters.sh)
-tools/bin/
+# Maintainer-only agent instructions, not published
+AGENTS.local.md
 
 MAIL-TEMPLATES.md
 REGISTRO-TRATTAMENTI.md
 cloudflare_customer_dpa-*.pdf
 THREAT-MODEL.md
+
+/docs
+
+# Project-local lint tools (downloaded by tools/setup-linters.sh)
+tools/bin/

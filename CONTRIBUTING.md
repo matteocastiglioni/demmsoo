@@ -36,7 +36,12 @@ tools/
   core.sh             shared plumbing: registry scan, adapter spec table
   check-tool-pr.sh    CI check: a tool PR touches only its own directory
   <tool>/definition.sh  the contract of one tool (or one command family)
-.github/workflows/ci.yml   lint, scope check and test suite on every PR
+skills/demmsoo/       agent skill for using Demmsoo in a project
+llms.txt              compact map for LLM tools
+AGENTS.md             instructions for AI agents working on this repo
+.github/workflows/ci.yml          lint, scope check and test suite on every PR
+.github/workflows/sync-llms.yml   copy llms.txt to the website branch
+.github/dependabot.yml            keep the pinned actions up to date
 ```
 
 The dispatcher is intentionally a single file: every shim execs it, and the
