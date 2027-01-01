@@ -14,8 +14,8 @@ that runs on every save is slower than a native binary.
 - Website: https://www.demmsoo.com/
 - Source: https://github.com/matteocastiglioni/demmsoo
 - License: GPL-2.0-only (the tool); the website is (c) Matteo Castiglioni
-- Requirements: Docker Engine 24.0+, Bash, `~/.local/bin` in PATH. Linux is the
-  primary platform; macOS is untested.
+- Requirements: Docker Engine 24.0+, Bash 4.3+, `~/.local/bin` in PATH. Linux is
+  the primary platform; macOS is untested.
 
 ### Install
 
@@ -34,10 +34,13 @@ Verify the installation:
 
 ```bash
 command -v php node composer
+demmsoo doctor
 ```
 
 `command -v` shows the shims under `~/.local/bin`; the real executables are
-resolved only inside the containers.
+resolved only inside the containers. `demmsoo doctor` checks Bash, Docker and
+its daemon, PATH, the installed dispatcher and registry, the cache directory
+and the trust state of the project config.
 
 ### Uninstall
 
@@ -54,21 +57,71 @@ From a source checkout, `./build.sh --uninstall`. Optional flags: `--dry-run`,
 
 | Command | What it does |
 |---|---|
-| `demmsoo add TOOL...` | Install shims for one or more registry tools |
+| `demmsoo add TOOL... [--dry-run] [--json]` | Install shims for one or more registry tools |
 | `demmsoo add NAME:IMAGE_TAG` | Define a custom tool from any image; the command name is the last segment of the image reference |
 | `demmsoo add NAME --image IMAGE` | Pin a registered tool to an image, or define a custom tool with a complex reference |
-| `demmsoo list [--all]` | Show installed tools, or the whole registry |
-| `demmsoo search TERM` | Search Docker Hub for images |
+| `demmsoo list [--all] [--json]` | Show installed tools, or the whole registry; an empty list prints a message on stderr |
+| `demmsoo search [--json] [--plain] [--limit N] TERM` | Search Docker Hub for images |
 | `demmsoo run --image IMAGE -- CMD` | Run a one-off command in an arbitrary image |
-| `demmsoo remove TOOL... [--dry-run]` | Remove commands, images and cache of one or more tools; `--all` cleans up every registered tool |
-| `demmsoo config [COMMAND]` | Show where configuration is loaded from and how a command resolves |
-| `demmsoo allow [DIR]` | Approve a project's `.demmsoo.sh` (interactive) |
+| `demmsoo remove TOOL... [--dry-run] [--json]` | Remove commands, images and cache of one or more tools; `--all` cleans up every registered tool |
+| `demmsoo config [--json] [COMMAND]` | Show where configuration is loaded from and how a command resolves |
+| `demmsoo allow [--yes|-y] [DIR]` | Approve a project's `.demmsoo.sh` |
 | `demmsoo deny [DIR]` | Revoke that approval |
-| `demmsoo lock [TOOL...]` | Write `.demmsoo.lock`, pinning each tool's image (local image ID when available) |
+| `demmsoo lock [--check] [--json] [TOOL...]` | Write `.demmsoo.lock`, pinning each tool's image (local image ID when available); `--check` exits 1 when it differs |
+| `demmsoo doctor [--json]` | Check the environment and report problems |
+| `demmsoo skill install [--user] [--dir PATH]` | Install the Demmsoo agent skill (embedded, no network) |
+| `demmsoo skill status [--json]` | Report whether the skill is installed and up to date |
+| `demmsoo skill remove` | Delete the installed skill (refuses if modified) |
+| `demmsoo completion bash|zsh` | Print a shell completion script |
+| `demmsoo help [SUBCOMMAND]` | Show the main help or the help of one subcommand |
+| `demmsoo --version` | Show the installed version |
+| `demmsoo --quiet SUBCOMMAND` | Suppress informational messages (errors and warnings stay) |
 
 `demmsoo run` options: `--image IMAGE` / `-i` (required), `--entrypoint
 EXECUTABLE`, `--env KEY=VALUE` / `-e` (repeatable), `--mount
-HOST:CONTAINER[:ro]` / `-m` (repeatable), and `--` before the command.
+HOST:CONTAINER[:ro]` / `-m` (repeatable), `--network MODE`, `--pull POLICY`,
+`--user USER[:GROUP]`, `--workdir PATH`, `--read-only`, `--dry-run` / `-n`,
+`--json` (`demmsoo.run.v1`), and `--` before the command.
+
+### Non-interactive use (scripts, CI, AI agents)
+
+- `demmsoo allow --yes` approves without a prompt. Without `--yes`, `demmsoo
+  allow` fails when stdin is not a terminal (exit code 3).
+- `--json` is available on `list`, `config`, `search` and `doctor`. Each
+  document carries a `schema` field (`demmsoo.list.v1`, `demmsoo.config.v1`,
+  `demmsoo.search.v1`, `demmsoo.doctor.v1`).
+- `demmsoo --version` prints the installed version.
+- `demmsoo` with no arguments and `demmsoo help` print the main help (exit 0).
+- `demmsoo help SUBCOMMAND` prints the help of one subcommand.
+- `demmsoo --quiet SUBCOMMAND` suppresses informational messages; errors and
+  warnings are still printed.
+- `demmsoo completion bash|zsh` prints a shell completion script.
+- `demmsoo skill install` installs the agent skill into
+  `.agents/skills/demmsoo/SKILL.md` (or `--user` for `~/.agents/skills`).
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | Runtime error (missing config, failed build, hook error, ...). |
+| `2` | Usage error: unknown option, missing argument, invalid value. |
+| `3` | Approval required: `demmsoo allow` needs a terminal or `--yes`. |
+| `4` | Docker unavailable: `docker` not found in PATH (or `demmsoo doctor` found the daemon unreachable). |
+
+Errors are printed to stderr as `demmsoo: <message>`. A tool command run through
+a shim exits with the exit code of the tool inside the container.
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `XDG_CONFIG_HOME` | Base for `demmsoo/config.sh` and `demmsoo/custom-tools.ini` (default `~/.config`). |
+| `XDG_CACHE_HOME` | Base for the `demmsoo/` cache buckets and the trust store (default `~/.cache`). |
+| `NO_COLOR` | Any non-empty value disables the colored `serving on` line. |
+| `COLUMNS` | Width used by `demmsoo search` when stdout is not a terminal (default `100`). |
+| `DEMMSOO_REPO_SLUG` | `install.sh` only: GitHub `owner/repo` to download from. |
+| `DEMMSOO_VERSION` | `build.sh` only: version string embedded in the installed dispatcher. |
 
 ### Registry tools
 
@@ -202,6 +255,7 @@ Host caches live under `~/.cache/demmsoo/node`, `~/.cache/demmsoo/composer` and
 ## Links
 
 - [README](https://github.com/matteocastiglioni/demmsoo/blob/main/README.md)
+- [Agent skill](https://github.com/matteocastiglioni/demmsoo/blob/main/skills/demmsoo/SKILL.md)
 - [Contributing](https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md)
 - [Security policy](https://github.com/matteocastiglioni/demmsoo/blob/main/SECURITY.md)
 - [Issues](https://github.com/matteocastiglioni/demmsoo/issues)
