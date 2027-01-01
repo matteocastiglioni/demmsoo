@@ -30,7 +30,7 @@ After **every** change or new implementation, before considering the task done, 
 
 ## Scope of the check
 
-1. **Project markdown files** — every tracked `*.md` in the repository, excluding vendored skill directories (`.agents/`, `agent/`, `.claude/`):
+1. **Project markdown files** — every tracked `*.md` in the repository, excluding vendored skill directories (`.agents/`, `.claude/`):
    - `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AUTHORS.md`, `CODE_OF_CONDUCT.md`, `TRADEMARKS.md`, `NOTICE`, `.github/PULL_REQUEST_TEMPLATE.md`, `AGENTS.md`.
 2. **Demmsoo skill files** (`skills/demmsoo/`):
    - `skills/demmsoo/SKILL.md`

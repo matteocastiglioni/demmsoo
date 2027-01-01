@@ -108,7 +108,8 @@ Short contract for automation. Full map: [`llms.txt`](llms.txt); agent skill:
 | `demmsoo run --image IMAGE [--dry-run] [--json] -- CMD` | `--dry-run` prints the `docker run` command and needs no Docker. |
 | `demmsoo remove TOOL... [--dry-run] [--json]` | `--json` implies `--dry-run` (`demmsoo.remove.v1`). |
 | `demmsoo config [--json] [COMMAND]` | `demmsoo.config.v1`. |
-| `demmsoo allow --yes [DIR]` | Without `--yes` and without a terminal it fails with exit 3. |
+| `demmsoo allow [--yes] [--json] [DIR]` | Without `--yes` and without a terminal it fails with exit 3. `--json` prints `demmsoo.allow.v1` and does not imply `--yes`. |
+| `demmsoo deny [--json] [DIR]` | `--json` prints `demmsoo.deny.v1` (`removed` is `false` when there was no trust record). |
 | `demmsoo lock [--check] [--json] [TOOL...]` | `--check` exits 1 when the lockfile is missing or differs. |
 | `demmsoo doctor [--json]` | `demmsoo.doctor.v1`; exits 4 when Docker is unavailable. |
 | `demmsoo skill install\|status\|remove` | `status --json` prints `demmsoo.skill.v1`; `status` exits 1 when missing or outdated. |
@@ -494,6 +495,11 @@ demmsoo allow --yes
 
 Without `--yes`, `demmsoo allow` fails when stdin is not a terminal, so a
 non-interactive caller never hangs waiting for input.
+
+Both commands accept `--json`: `demmsoo allow --json` prints a
+`demmsoo.allow.v1` document (it does not imply `--yes`, so the approval still
+needs `--yes` or a terminal) and `demmsoo deny --json` prints a
+`demmsoo.deny.v1` document with `removed: true|false`.
 
 The approval stores the SHA-256 digest of the file content. Any later edit
 changes the digest and requires a new `demmsoo allow`. The manifest and the

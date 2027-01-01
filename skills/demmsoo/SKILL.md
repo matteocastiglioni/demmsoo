@@ -89,8 +89,8 @@ of the project config. It exits non-zero when a check fails.
 | `demmsoo run --image IMAGE -- CMD`                   | Run a one-off command in an arbitrary image                                                     |
 | `demmsoo remove TOOL... [--dry-run] [--json]`        | Remove commands, images and cache of one or more tools; `--all` cleans up every registered tool |
 | `demmsoo config [--json] [COMMAND]`                  | Show where configuration is loaded from and how a command resolves                              |
-| `demmsoo allow [--yes] [DIR]`                        | Approve a project's `.demmsoo.sh` (`-y` is the short form)                                      |
-| `demmsoo deny [DIR]`                                 | Revoke that approval                                                                            |
+| `demmsoo allow [--yes] [--json] [DIR]`               | Approve a project's `.demmsoo.sh` (`-y` short form; `--json` prints `demmsoo.allow.v1`)         |
+| `demmsoo deny [--json] [DIR]`                        | Revoke that approval (`demmsoo.deny.v1`)                                                        |
 | `demmsoo lock [--check] [--json] [TOOL...]`          | Write `.demmsoo.lock`, pinning each tool's image; `--check` exits 1 when it differs             |
 | `demmsoo doctor [--json]`                            | Check the environment and report problems                                                       |
 | `demmsoo skill install [--user] [--dir PATH]`        | Install this skill into `.agents/skills/demmsoo/SKILL.md` (or `--user` for `~/.agents/skills`)  |
@@ -149,9 +149,13 @@ project directory. Use `.demmsoo.sh` for any other host path.
 
 - `demmsoo allow --yes` approves `.demmsoo.sh` without a prompt. Without
   `--yes`, `demmsoo allow` fails when stdin is not a terminal (exit code 3).
-- `--json` is available on `list`, `config`, `search` and `doctor`. Each
-  document carries a `schema` field (`demmsoo.list.v1`, `demmsoo.config.v1`,
-  `demmsoo.search.v1`, `demmsoo.doctor.v1`).
+  `--json` does not imply `--yes`.
+- `--json` is available on `add`, `allow`, `config`, `deny`, `doctor`, `list`,
+  `lock`, `remove`, `run`, `search` and `skill status`. Each document carries a
+  `schema` field (`demmsoo.add.v1`, `demmsoo.allow.v1`, `demmsoo.config.v1`,
+  `demmsoo.deny.v1`, `demmsoo.doctor.v1`, `demmsoo.list.v1`, `demmsoo.lock.v1`,
+  `demmsoo.remove.v1`, `demmsoo.run.v1`, `demmsoo.search.v1`,
+  `demmsoo.skill.v1`).
 - `demmsoo list --json` returns `{"schema":"demmsoo.list.v1","tools":[...]}`;
   each tool has `name`, `image`, `commands`, `installed`, `project`, `custom`.
 - `demmsoo --version` prints the installed version.

@@ -67,8 +67,8 @@ From a source checkout, `./build.sh --uninstall`. Optional flags: `--dry-run`,
 | `demmsoo run --image IMAGE -- CMD` | Run a one-off command in an arbitrary image |
 | `demmsoo remove TOOL... [--dry-run] [--json]` | Remove commands, images and cache of one or more tools; `--all` cleans up every registered tool |
 | `demmsoo config [--json] [COMMAND]` | Show where configuration is loaded from and how a command resolves |
-| `demmsoo allow [--yes|-y] [DIR]` | Approve a project's `.demmsoo.sh` |
-| `demmsoo deny [DIR]` | Revoke that approval |
+| `demmsoo allow [--yes|-y] [--json] [DIR]` | Approve a project's `.demmsoo.sh` (`demmsoo.allow.v1`) |
+| `demmsoo deny [--json] [DIR]` | Revoke that approval (`demmsoo.deny.v1`) |
 | `demmsoo lock [--check] [--json] [TOOL...]` | Write `.demmsoo.lock`, pinning each tool's image (local image ID when available); `--check` exits 1 when it differs |
 | `demmsoo doctor [--json]` | Check the environment and report problems |
 | `demmsoo skill install [--user] [--dir PATH]` | Install the Demmsoo agent skill (embedded, no network) |
@@ -88,10 +88,14 @@ HOST:CONTAINER[:ro]` / `-m` (repeatable), `--network MODE`, `--pull POLICY`,
 ### Non-interactive use (scripts, CI, AI agents)
 
 - `demmsoo allow --yes` approves without a prompt. Without `--yes`, `demmsoo
-  allow` fails when stdin is not a terminal (exit code 3).
-- `--json` is available on `list`, `config`, `search` and `doctor`. Each
-  document carries a `schema` field (`demmsoo.list.v1`, `demmsoo.config.v1`,
-  `demmsoo.search.v1`, `demmsoo.doctor.v1`).
+  allow` fails when stdin is not a terminal (exit code 3). `--json` does not
+  imply `--yes`.
+- `--json` is available on `add`, `allow`, `config`, `deny`, `doctor`, `list`,
+  `lock`, `remove`, `run`, `search` and `skill status`. Each document carries a
+  `schema` field (`demmsoo.add.v1`, `demmsoo.allow.v1`, `demmsoo.config.v1`,
+  `demmsoo.deny.v1`, `demmsoo.doctor.v1`, `demmsoo.list.v1`, `demmsoo.lock.v1`,
+  `demmsoo.remove.v1`, `demmsoo.run.v1`, `demmsoo.search.v1`,
+  `demmsoo.skill.v1`).
 - `demmsoo --version` prints the installed version.
 - `demmsoo` with no arguments and `demmsoo help` print the main help (exit 0).
 - `demmsoo help SUBCOMMAND` prints the help of one subcommand.

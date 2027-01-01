@@ -518,6 +518,45 @@ run_case "demmsoo allow -y approves non-interactively" \
     "demmsoo: config trusted for $PROJ_DIR" \
     demmsoo allow -y "$PROJ_DIR"
 
+"$DISPATCHER" demmsoo deny "$PROJ_DIR" >/dev/null
+allow_json="$("$DISPATCHER" demmsoo allow --yes --json "$PROJ_DIR" </dev/null 2>/dev/null)" || true
+total=$((total + 1))
+if [[ $allow_json == '{"schema":"demmsoo.allow.v1"'* ]] &&
+    [[ $allow_json == *'"trusted":true'* ]] &&
+    [[ $allow_json == *"\"config\":\"$PROJ_DIR/.demmsoo.sh\""* ]]; then
+    printf 'PASS %s\n' "demmsoo allow --json prints a demmsoo.allow.v1 document"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo allow --json prints a demmsoo.allow.v1 document" "$allow_json"
+    failures=$((failures + 1))
+fi
+
+deny_json="$("$DISPATCHER" demmsoo deny --json "$PROJ_DIR" </dev/null 2>/dev/null)" || true
+total=$((total + 1))
+if [[ $deny_json == '{"schema":"demmsoo.deny.v1"'* ]] &&
+    [[ $deny_json == *'"trusted":false'* ]] &&
+    [[ $deny_json == *'"removed":true'* ]]; then
+    printf 'PASS %s\n' "demmsoo deny --json prints a demmsoo.deny.v1 document"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo deny --json prints a demmsoo.deny.v1 document" "$deny_json"
+    failures=$((failures + 1))
+fi
+
+deny_json_again="$("$DISPATCHER" demmsoo deny --json "$PROJ_DIR" </dev/null 2>/dev/null)" || true
+total=$((total + 1))
+if [[ $deny_json_again == *'"removed":false'* ]]; then
+    printf 'PASS %s\n' "demmsoo deny --json reports removed:false when there is no trust record"
+else
+    printf 'FAIL %s\n  actual:   %s\n' "demmsoo deny --json reports removed:false when there is no trust record" "$deny_json_again"
+    failures=$((failures + 1))
+fi
+
+run_case "demmsoo deny rejects an unknown option" \
+    'demmsoo: unknown demmsoo deny option: --nope' \
+    demmsoo deny --nope
+
+# The deny tests above revoked the trust: restore it for the next case.
+"$DISPATCHER" demmsoo allow --yes "$PROJ_DIR" >/dev/null
+
 run_case_in "$PROJ_DIR" "trusted project config overrides image" \
     "$proj_prefix -v $PROJ_DIR:$PROJ_DIR -w $PROJ_DIR -v $FAKE_HOME/.cache/demmsoo/pip:/tmp/pip-cache -e SHELL=/bin/sh -e HOME=/tmp -e PIP_CACHE_DIR=/tmp/pip-cache python:3.11-alpine python --version" \
     python --version
@@ -1507,6 +1546,8 @@ check_json_schema run demmsoo run --image alpine:3.20 --json -- true
 check_json_schema add demmsoo add php --json
 check_json_schema remove demmsoo remove php --json
 check_json_schema lock demmsoo lock --json php
+check_json_schema allow demmsoo allow --yes --json "$PROJ_DIR"
+check_json_schema deny demmsoo deny --json "$PROJ_DIR"
 
 # --- demmsoo completion -------------------------------------------------------
 

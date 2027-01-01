@@ -858,7 +858,7 @@ EOF
         ;;
     allow)
         cat <<'EOF'
-Usage: demmsoo allow [--yes|-y] [DIR]
+Usage: demmsoo allow [--yes|-y] [--json] [DIR]
 
 Approve the project config (.demmsoo.sh) of a directory (default: the
 current project). The approval is bound to the content of the file: any
@@ -867,6 +867,8 @@ later edit requires a new approval.
 Options:
   --yes, -y  Approve without asking for confirmation. Required when stdin
              is not a terminal (scripts, CI, AI agents).
+  --json     Print a JSON document (demmsoo.allow.v1). It does not imply
+             --yes: the approval still needs --yes or a terminal.
 
 Without --yes, demmsoo allow asks for confirmation on the terminal and
 fails if stdin is not a terminal.
@@ -874,11 +876,14 @@ EOF
         ;;
     deny)
         cat <<'EOF'
-Usage: demmsoo deny [DIR]
+Usage: demmsoo deny [--json] [DIR]
 
 Revoke the approval for a project directory. The project config
 (.demmsoo.sh) is ignored again; the manifest and the lockfile are data and
 keep applying.
+
+Options:
+  --json  Print a JSON document (demmsoo.deny.v1).
 EOF
         ;;
     lock)
@@ -1412,7 +1417,7 @@ handle_demmsoo_config() {
 }
 
 handle_demmsoo_allow() {
-    local dir='' candidate assume_yes=false argument
+    local dir='' candidate assume_yes=false json=false argument digest
 
     for argument in "$@"; do
         case "$argument" in
@@ -1421,6 +1426,9 @@ handle_demmsoo_allow() {
             ;;
         --yes | -y)
             assume_yes=true
+            ;;
+        --json)
+            json=true
             ;;
         -*)
             usage_error "unknown demmsoo allow option: $argument"
@@ -1449,11 +1457,16 @@ handle_demmsoo_allow() {
         error "no project config found in: $dir"
     fi
 
+    # Computed once: the prompt shows it and the JSON document reports it.
+    # A missing sha256sum/shasum fails here instead of silently recording no
+    # trust record.
+    digest="$(demmsoo_digest "$candidate")"
+
     if [[ $assume_yes != true ]]; then
         if [[ ! -t 0 ]]; then
             approval_error 'demmsoo allow requires a terminal for confirmation; pass --yes to approve non-interactively.'
         fi
-        printf 'Allow demmsoo config %s (digest %s)? [y/N] ' "$candidate" "$(demmsoo_digest "$candidate" | cut -c1-12)"
+        printf 'Allow demmsoo config %s (digest %s)? [y/N] ' "$candidate" "${digest:0:12}"
         local reply=''
         read -r reply || reply=''
         if [[ $reply != y && $reply != Y ]]; then
@@ -1462,15 +1475,36 @@ handle_demmsoo_allow() {
     fi
 
     demmsoo_trust_record "$dir" "$candidate"
-    info "config trusted for $dir"
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.allow.v1","dir":"%s","config":"%s","digest":"%s","trusted":true}\n' \
+            "$(json_escape "$dir")" "$(json_escape "$candidate")" "$(json_escape "$digest")"
+    else
+        info "config trusted for $dir"
+    fi
 }
 
 handle_demmsoo_deny() {
-    local dir="${1:-}" store
+    local dir='' store json=false argument removed=false
 
-    if [[ $dir == -h || $dir == --help ]]; then
-        subcommand_usage deny
-    fi
+    for argument in "$@"; do
+        case "$argument" in
+        -h | --help)
+            subcommand_usage deny
+            ;;
+        --json)
+            json=true
+            ;;
+        -*)
+            usage_error "unknown demmsoo deny option: $argument"
+            ;;
+        *)
+            if [[ -n $dir ]]; then
+                usage_error "unexpected argument: $argument"
+            fi
+            dir="$argument"
+            ;;
+        esac
+    done
 
     if [[ -z $dir ]]; then
         if [[ -n $PROJECT_CONFIG ]]; then
@@ -1480,12 +1514,18 @@ handle_demmsoo_deny() {
         fi
     fi
     store="$(demmsoo_trust_store_file "$dir")"
-    if [[ ! -f $store ]]; then
-        info "no trust record for $dir"
-        return 0
+    if [[ -f $store ]]; then
+        rm -f "$store"
+        removed=true
     fi
-    rm -f "$store"
-    info "trust removed for $dir"
+    if [[ $json == true ]]; then
+        printf '{"schema":"demmsoo.deny.v1","dir":"%s","trusted":false,"removed":%s}\n' \
+            "$(json_escape "$dir")" "$removed"
+    elif [[ $removed == true ]]; then
+        info "trust removed for $dir"
+    else
+        info "no trust record for $dir"
+    fi
 }
 
 handle_demmsoo_lock() {
