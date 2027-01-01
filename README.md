@@ -14,6 +14,7 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
 - [Why Demmsoo?](#why-demmsoo)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start)
+- [For scripts and agents](#for-scripts-and-agents)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Uninstallation](#uninstallation)
@@ -37,9 +38,6 @@ Demmsoo puts `php`, `node`, `npm`, `npx`, `composer` and any other tool on your 
 - [Verification](#verification)
 - [Contributing](#contributing)
 - [License](#license)
-
-For AI agents and LLM tools, see [`llms.txt`](llms.txt) and the
-[Demmsoo skill](skills/demmsoo/SKILL.md).
 
 ## Why Demmsoo?
 
@@ -95,6 +93,48 @@ result (`name`, `stars`, `official`, `description`) without the table, and
 Prefer to review the installer before running it? See
 [Installation](#installation).
 
+## For scripts and agents
+
+Short contract for automation. Full map: [`llms.txt`](llms.txt); agent skill:
+[`skills/demmsoo/SKILL.md`](skills/demmsoo/SKILL.md).
+
+**Non-interactive commands**
+
+| Command | Notes |
+|---|---|
+| `demmsoo add TOOL... [--dry-run] [--json]` | `--json` implies `--dry-run` (`demmsoo.add.v1`). |
+| `demmsoo list [--all] [--json]` | Empty list prints a message on stderr; `--json` returns `tools: []`. |
+| `demmsoo search [--json] [--plain] [--limit N] TERM` | `--plain` is one TSV line per result. |
+| `demmsoo run --image IMAGE [--dry-run] [--json] -- CMD` | `--dry-run` prints the `docker run` command and needs no Docker. |
+| `demmsoo remove TOOL... [--dry-run] [--json]` | `--json` implies `--dry-run` (`demmsoo.remove.v1`). |
+| `demmsoo config [--json] [COMMAND]` | `demmsoo.config.v1`. |
+| `demmsoo allow --yes [DIR]` | Without `--yes` and without a terminal it fails with exit 3. |
+| `demmsoo lock [--check] [--json] [TOOL...]` | `--check` exits 1 when the lockfile is missing or differs. |
+| `demmsoo doctor [--json]` | `demmsoo.doctor.v1`; exits 4 when Docker is unavailable. |
+| `demmsoo skill install\|status\|remove` | `status --json` prints `demmsoo.skill.v1`; `status` exits 1 when missing or outdated. |
+| `demmsoo --version`, `demmsoo help [SUBCOMMAND]` | Exit 0. |
+| `demmsoo --quiet SUBCOMMAND` | Suppresses informational messages; errors and warnings stay. |
+
+**Exit codes:** `0` success, `1` runtime error, `2` usage error, `3` approval
+required, `4` Docker unavailable. Errors go to stderr as `demmsoo: <message>`.
+
+**Environment variables:** `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `NO_COLOR`,
+`COLUMNS`, `DEMMSOO_REPO_SLUG`, `DEMMSOO_VERSION` (see
+[Environment variables](#environment-variables)).
+
+**Traps**
+
+- `demmsoo allow` without `--yes` in a pipe fails with exit 3.
+- `demmsoo allow` must come before `demmsoo add` for a tool defined in
+  `.demmsoo.sh`: until the file is approved, its tools are not registered.
+- Host environment variables are not forwarded: declare them with `env[]` in
+  `.demmsoo.ini` or `.demmsoo.sh`.
+- The container `HOME` is `/tmp` and the container is ephemeral: `pip install`
+  without `--target`, `npm install -g` and `python -m venv` do not persist.
+- `--help` and `-h` are passed to the real command, not intercepted: use
+  `--demmsoo-help` or `--leh` for the shim help.
+- `demmsoo run --mount` can mount any host path, including system directories.
+
 ## Requirements
 
 - Docker Engine 24.0 or higher;
@@ -103,8 +143,6 @@ Prefer to review the installer before running it? See
 - `~/.local/bin` in the `PATH`.
 
 The project is designed primarily for Linux. The shims use Bash and may also work on macOS with Bash available and Docker Desktop, but macOS support is not tested automatically.
-
-For AI agents and LLM tools, [`llms.txt`](llms.txt) is a compact, linkable map of the project, and [`skills/demmsoo/SKILL.md`](skills/demmsoo/SKILL.md) teaches an agent how to use Demmsoo in a project.
 
 ## Installation
 
