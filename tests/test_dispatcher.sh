@@ -351,7 +351,7 @@ run_case "demmsoo skill rejects --user with --dir" \
 doctor_output="$(cd "$WORK_DIR" && PATH="$FAKE_HOME/.local/bin:$PATH" "$DISPATCHER" demmsoo doctor </dev/null 2>&1)"
 doctor_status=$?
 total=$((total + 1))
-if [[ $doctor_status -eq 0 && $doctor_output == *'ok   bash'* && $doctor_output == *'ok   docker'* && $doctor_output == *'ok   path'* ]]; then
+if [[ $doctor_status -eq 0 && $doctor_output == *'ok   bash'* && $doctor_output == *'ok   sha256'* && $doctor_output == *'ok   docker'* && $doctor_output == *'ok   path'* ]]; then
     printf 'PASS %s\n' "demmsoo doctor reports a healthy environment"
 else
     printf 'FAIL %s\n  status:   %s\n  actual:   %s\n' "demmsoo doctor reports a healthy environment" "$doctor_status" "$doctor_output"
@@ -362,6 +362,7 @@ doctor_json="$(cd "$WORK_DIR" && PATH="$FAKE_HOME/.local/bin:$PATH" "$DISPATCHER
 total=$((total + 1))
 if [[ $doctor_json == '{"schema":"demmsoo.doctor.v1","ok":true,"checks":['* ]] &&
     [[ $doctor_json == *'"name":"bash","status":"ok"'* ]] &&
+    [[ $doctor_json == *'"name":"sha256","status":"ok"'* ]] &&
     [[ $doctor_json == *'"name":"docker-daemon","status":"ok"'* ]]; then
     printf 'PASS %s\n' "demmsoo doctor --json emits a stable document"
 else

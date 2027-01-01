@@ -138,11 +138,12 @@ required, `4` Docker unavailable. Errors go to stderr as `demmsoo: <message>`.
 ## Requirements
 
 - Docker Engine 24.0 or higher;
-- Bash 4.3 or higher;
+- Bash 4.3 or higher (the code uses `local -n`, `mapfile` and `declare -A`);
+- `sha256sum` (GNU coreutils) or `shasum` (macOS);
 - a normal user session; using `sudo` is not necessary;
 - `~/.local/bin` in the `PATH`.
 
-The project is designed primarily for Linux. The shims use Bash and may also work on macOS with Bash available and Docker Desktop, but macOS support is not tested automatically.
+The project is designed primarily for Linux. On macOS the default Bash is 3.2, which is too old: install a newer Bash (for example with Homebrew) and Docker Desktop. macOS support is not tested automatically.
 
 ## Installation
 
@@ -565,11 +566,11 @@ Notes on `TOOL_RUN`:
 and `demmsoo help` print the main help (exit 0), and `demmsoo help SUBCOMMAND`
 prints the help of one subcommand (the same as `demmsoo SUBCOMMAND --help`).
 
-`demmsoo doctor` checks the environment: Bash version, Docker and its daemon,
-`~/.local/bin` in `PATH`, the installed dispatcher and registry, the cache
-directory and the trust state of the project config. It exits non-zero when a
-check fails. `demmsoo doctor --json` prints the same checks as a stable JSON
-document.
+`demmsoo doctor` checks the environment: Bash version, `sha256sum`/`shasum`,
+Docker and its daemon, `~/.local/bin` in `PATH`, the installed dispatcher and
+registry, the cache directory and the trust state of the project config. It
+exits non-zero when a check fails. `demmsoo doctor --json` prints the same
+checks as a stable JSON document.
 
 `demmsoo skill` installs the Demmsoo agent skill for an AI agent. The skill is
 embedded in the installed `demmsoo`, so no network is needed:
@@ -990,9 +991,9 @@ demmsoo doctor
 
 `command -v` should show the shims under `~/.local/bin`, while the
 real executables are resolved exclusively inside the containers.
-`demmsoo doctor` checks Bash, Docker and its daemon, PATH, the installed
-dispatcher and registry, the cache directory and the trust state of the project
-config.
+`demmsoo doctor` checks Bash, `sha256sum`/`shasum`, Docker and its daemon, PATH,
+the installed dispatcher and registry, the cache directory and the trust state
+of the project config.
 
 `npm` and `npx` are separate registry tools: add them with
 `demmsoo add npm npx` if you need them.

@@ -10,8 +10,8 @@ description: >
   if the user does not mention Demmsoo or Docker.
 license: GPL-2.0-only
 compatibility: >
-  Requires Docker Engine 24.0+ with the daemon running, Bash 4.3+, and
-  ~/.local/bin in PATH.
+  Requires Docker Engine 24.0+ with the daemon running, Bash 4.3+, sha256sum or
+  shasum, and ~/.local/bin in PATH.
 ---
 
 # Demmsoo
@@ -39,7 +39,8 @@ language server or linter): each invocation starts a container.
 ## Requirements
 
 - Docker Engine 24.0 or newer, with the daemon running.
-- Bash 4.3 or newer.
+- Bash 4.3 or newer (the code uses `local -n`, `mapfile` and `declare -A`).
+- `sha256sum` (GNU coreutils) or `shasum` (macOS).
 - `~/.local/bin` in `PATH`.
 
 ## Quick start
@@ -56,9 +57,9 @@ php --version
 demmsoo doctor
 ```
 
-`demmsoo doctor` checks Bash, Docker and its daemon, PATH, the installed
-dispatcher and registry, the cache directory and the trust state of the project
-config. It exits non-zero when a check fails.
+`demmsoo doctor` checks Bash, `sha256sum`/`shasum`, Docker and its daemon, PATH,
+the installed dispatcher and registry, the cache directory and the trust state
+of the project config. It exits non-zero when a check fails.
 
 ## Decision tree
 

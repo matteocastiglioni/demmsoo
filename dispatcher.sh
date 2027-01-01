@@ -140,13 +140,25 @@ INI_SECTIONS=()
 # outlive it.
 MANIFEST_SECTIONS=()
 
+# Print the SHA-256 of stdin as lowercase hex. GNU coreutils (sha256sum) is
+# used when available; macOS ships shasum instead.
+demmsoo_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -d' ' -f1
+    else
+        error 'sha256sum or shasum is required to compute digests.'
+    fi
+}
+
 demmsoo_digest() {
-    sha256sum "$1" | cut -d' ' -f1
+    demmsoo_sha256 <"$1"
 }
 
 demmsoo_trust_store_file() {
     local dir="$1"
-    printf '%s/%s' "$DEMMSOO_TRUST_DIR" "$(printf '%s' "$dir" | sha256sum | cut -d' ' -f1)"
+    printf '%s/%s' "$DEMMSOO_TRUST_DIR" "$(printf '%s' "$dir" | demmsoo_sha256)"
 }
 
 demmsoo_dir_is_trusted() {
@@ -955,6 +967,21 @@ handle_demmsoo_doctor() {
         names+=('bash')
         statuses+=('fail')
         details+=("$bash_version (4.3 or newer required)")
+        failed=true
+    fi
+
+    if command -v sha256sum >/dev/null 2>&1; then
+        names+=('sha256')
+        statuses+=('ok')
+        details+=('sha256sum')
+    elif command -v shasum >/dev/null 2>&1; then
+        names+=('sha256')
+        statuses+=('ok')
+        details+=('shasum -a 256')
+    else
+        names+=('sha256')
+        statuses+=('fail')
+        details+=('sha256sum or shasum not found in PATH')
         failed=true
     fi
 
@@ -1882,7 +1909,7 @@ derived_image_name() {
     for line in "$@"; do
         hash_input+=$'\n'"$line"
     done
-    hash="$(printf '%s' "$hash_input" | sha256sum | cut -c1-12)"
+    hash="$(printf '%s' "$hash_input" | demmsoo_sha256 | cut -c1-12)"
     printf 'demmsoo/%s:%s' "$tool_name" "$hash"
 }
 
