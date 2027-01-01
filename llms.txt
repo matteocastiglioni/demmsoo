@@ -14,8 +14,10 @@ that runs on every save is slower than a native binary.
 - Website: https://www.demmsoo.com/
 - Source: https://github.com/matteocastiglioni/demmsoo
 - License: GPL-2.0-only (the tool); the website is (c) Matteo Castiglioni
-- Requirements: Docker Engine 24.0+, Bash 4.3+, `~/.local/bin` in PATH. Linux is
-  the primary platform; macOS is untested.
+- Requirements: Docker Engine 24.0+, Bash 4.3+ (`local -n`, `mapfile`,
+  `declare -A`), `sha256sum` or `shasum`, `~/.local/bin` in PATH. Linux is the
+  primary platform; on macOS the default Bash 3.2 is too old, so a newer Bash
+  (for example Homebrew) is required and macOS is untested.
 
 ### Install
 
@@ -38,9 +40,9 @@ demmsoo doctor
 ```
 
 `command -v` shows the shims under `~/.local/bin`; the real executables are
-resolved only inside the containers. `demmsoo doctor` checks Bash, Docker and
-its daemon, PATH, the installed dispatcher and registry, the cache directory
-and the trust state of the project config.
+resolved only inside the containers. `demmsoo doctor` checks Bash,
+`sha256sum`/`shasum`, Docker and its daemon, PATH, the installed dispatcher and
+registry, the cache directory and the trust state of the project config.
 
 ### Uninstall
 
