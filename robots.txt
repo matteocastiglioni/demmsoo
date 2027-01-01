@@ -1,4 +1,5 @@
 User-agent: *
 Allow: /
 
+# LLM map: https://www.demmsoo.com/llms.txt
 Sitemap: https://www.demmsoo.com/sitemap.xml
