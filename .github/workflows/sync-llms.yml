@@ -1,0 +1,66 @@
+name: Sync llms.txt to website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - llms.txt
+
+permissions: {}
+
+concurrency:
+  group: sync-llms
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Copy llms.txt to the website branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if ! git cat-file -e origin/main:llms.txt 2>/dev/null; then
+            echo "::warning::llms.txt is not present on main; website copy left unchanged."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git fetch origin +refs/heads/website:refs/remotes/origin/website 2>/dev/null; then
+            echo "::warning::website branch not found; nothing to sync."
+            exit 0
+          fi
+          git checkout -B website origin/website
+
+          # Remove any existing entry first: if the website branch tracks
+          # llms.txt as a symlink, a plain redirection would follow the link
+          # and overwrite its target instead of replacing the file.
+          rm -f llms.txt
+          git show origin/main:llms.txt > llms.txt
+          git add llms.txt
+
+          if git diff --cached --quiet; then
+            echo "website already has the current llms.txt; nothing to commit."
+            exit 0
+          fi
+
+          git commit -m "docs: sync llms.txt from main"
+          auth_header="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          # Pass the auth header through the environment, not argv: a -c
+          # option would expose the token in the process command line.
+          GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth_header}" \
+              git push "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:website

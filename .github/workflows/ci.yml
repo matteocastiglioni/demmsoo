@@ -5,18 +5,25 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Tool PR scope check
         if: github.event_name == 'pull_request'
         run: |
-          git fetch origin main --depth=1
+          # Fetch the full base history: a shallow fetch would make origin/main
+          # a shallow boundary, so the three-dot diff in check-tool-pr.sh would
+          # fail with "no merge base" whenever main advanced past the PR base.
+          git fetch origin main
           # Run the base branch's copy of the check, not the pull request's:
           # a PR must not be able to change the script that enforces its scope.
           git show origin/main:tools/check-tool-pr.sh > "$RUNNER_TEMP/check-tool-pr.sh"

@@ -1,0 +1,11 @@
+# Keep the GitHub Actions used by the workflows up to date.
+#
+# The workflows pin actions to a full-length commit SHA, so Dependabot alerts
+# do not fire for them: only version updates move the pin forward (and update
+# the trailing `# vX.Y.Z` comment on the same line).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
