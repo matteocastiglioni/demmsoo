@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>404 - Page not found - Demmsoo</title>
+    <meta name="description" content="The page you requested does not exist on www.demmsoo.com.">
+    <meta name="robots" content="noindex">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="stylesheet" href="/assets/site.css">
+    <style>
+        .next { padding: 72px 0 32px; }
+        .next h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 8px; }
+        .next .row {
+            display: grid; grid-template-columns: 220px 1fr; gap: 24px;
+            padding: 22px 0; border-top: 1px solid var(--line);
+        }
+        .next .row:last-child { border-bottom: 1px solid var(--line); }
+        .next .row h3 { font-size: 1rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
+        .next .row p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+        @media (max-width: 560px) {
+            .next .row { grid-template-columns: 1fr; gap: 6px; }
+        }
+    </style>
+    <script>
+        // Apply the theme chosen on the landing page (persisted in localStorage)
+        (function () {
+            document.documentElement.setAttribute(
+                'data-theme',
+                localStorage.getItem('demmsoo-theme') || 'light'
+            );
+        })();
+    </script>
+</head>
+<body>
+    <div id="bg" aria-hidden="true"></div>
+    <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to dark theme">
+        <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+        </span>
+        <span class="label">Dark</span>
+    </button>
+    <div class="wrap">
+        <header class="hero">
+            <div class="brand">
+                <img src="/logo.svg" alt="Demmsoo logo" class="logo">
+                <span class="name">Demmsoo</span>
+            </div>
+            <h1>Page not found.</h1>
+            <p class="tagline">
+                The page you asked for is not on this site. It may have moved,
+                or the link may be wrong.
+            </p>
+            <div class="terminal" aria-label="Example terminal session">
+                <pre><span class="c"># the page you asked for is not here</span>
+<span class="p">$ curl -sI https://www.demmsoo.com<span id="req-path">/this-page</span></span>
+<span class="p">HTTP/2 404</span></pre>
+            </div>
+        </header>
+        <main>
+            <section class="next">
+                <h2>Where to go next</h2>
+                <div class="row">
+                    <h3><a href="/">Home</a></h3>
+                    <p>What Demmsoo is and how to install it.</p>
+                </div>
+                <div class="row">
+                    <h3><a href="https://github.com/matteocastiglioni/demmsoo/blob/main/README.md">Docs</a></h3>
+                    <p>Commands, configuration and the full reference.</p>
+                </div>
+                <div class="row">
+                    <h3><a href="https://github.com/matteocastiglioni/demmsoo">GitHub</a></h3>
+                    <p>Source code, issues and releases.</p>
+                </div>
+                <div class="row">
+                    <h3><a href="/llms.txt">llms.txt</a></h3>
+                    <p>A compact map of the site for language models.</p>
+                </div>
+            </section>
+        </main>
+        <footer class="site-footer">
+            <span>Demmsoo is free software, GPL-2.0-only. This website is &copy; <span id="copyright-year">2026</span> Matteo Castiglioni.</span>
+            <nav>
+                <a href="https://github.com/matteocastiglioni/demmsoo">GitHub</a>
+                <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/README.md">Docs</a>
+                <a href="/llms.txt">llms.txt</a>
+                <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/CONTRIBUTING.md">Contributing</a>
+                <a href="https://github.com/matteocastiglioni/demmsoo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Tool license</a>
+                <a href="/LICENSE.txt" target="_blank" rel="noopener noreferrer">Website license</a>
+                <a href="/privacy">Privacy</a>
+            </nav>
+            <p class="disclaimer">
+                Demmsoo is an independent project, not affiliated with or endorsed by Docker, Inc.
+                Docker and Docker Hub are trademarks of Docker, Inc.; all other trademarks belong to their respective owners.
+                The Demmsoo name and logo are trademarks of Matteo Castiglioni.
+            </p>
+        </footer>
+    </div>
+    <script src="/assets/site.js" defer></script>
+    <script>
+        // Show the path that was requested, as text only
+        document.getElementById('req-path').textContent = location.pathname;
+    </script>
+
+    <!-- Cloudflare Web Analytics -->
+    <script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "32e7cebe1b8647b9bdd09b09b61cd43c"}'></script>
+    <!-- End Cloudflare Web Analytics -->
+</body>
+</html>
