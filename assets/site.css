@@ -95,7 +95,9 @@ a:hover { color: var(--term-green); text-decoration-color: var(--term-green); }
 .brand {
     display: inline-flex; align-items: center; gap: 18px;
     margin-bottom: 36px;
+    color: var(--ink); text-decoration: none;
 }
+.brand:hover { color: var(--ink); text-decoration: none; }
 .brand .logo {
     width: 72px; height: 72px;
     background: var(--term-bg); border-radius: 20px; padding: 8px 0 10px 0;
